@@ -17,7 +17,7 @@ import {
 } from 'firebase/firestore';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import type { User } from 'firebase/auth';
-import { db, handleFirestoreError, OperationType, storage } from './firebase';
+import { auth, db, handleFirestoreError, OperationType, storage } from './firebase';
 import {
   DEFAULT_COIN_PACKAGES,
   DEFAULT_GIFTS,
@@ -53,108 +53,131 @@ function generateNumericXeqiId(uid: string): string {
   return String(base);
 }
 
+const inFlightUserInit = new Map<string, Promise<void>>();
+
 export async function ensureUserDocuments(
   user: User,
   overrides?: { username?: string; country?: string; countryCode?: string }
 ): Promise<void> {
   const uid = user.uid;
-  const userRef = doc(db, 'users', uid);
-  const profileRef = doc(db, 'profiles', uid);
-  const walletRef = doc(db, 'coinWallets', uid);
-  const vipRef = doc(db, 'vipMemberships', uid);
-
-  try {
-    const [userSnap, profileSnap, walletSnap, vipSnap] = await Promise.all([
-      getDoc(userRef),
-      getDoc(profileRef),
-      getDoc(walletRef),
-      getDoc(vipRef),
-    ]);
-
-    const batch = writeBatch(db);
-    let hasWrites = false;
-
-    if (!userSnap.exists()) {
-      const payload: Record<string, unknown> = {
-        uid,
-        role: 'user',
-        status: 'active',
-        ageVerified: true,
-        privacySettings: {
-          showOnlineStatus: true,
-          allowDMs: true,
-          allowRoomInvites: true,
-        },
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      if (user.email) payload.email = user.email.slice(0, 200);
-      if (user.phoneNumber) payload.phone = user.phoneNumber.slice(0, 32);
-      batch.set(userRef, payload);
-      hasWrites = true;
-    }
-
-    if (!profileSnap.exists()) {
-      const fallbackName =
-        overrides?.username ||
-        user.displayName ||
-        (user.email ? user.email.split('@')[0] : 'Creator');
-      const cleanName = sanitizeText(fallbackName, BLUEPRINT_LIMITS.USERNAME_MAX) || 'Creator';
-      const payload: Record<string, unknown> = {
-        uid,
-        xeqiId: generateNumericXeqiId(uid),
-        username: cleanName.length >= 2 ? cleanName : `${cleanName}01`,
-        bio: 'Live creator on XEQI LIVE.',
-        avatarUrl: user.photoURL ? user.photoURL.slice(0, 512) : '',
-        coverUrl: '',
-        country: overrides?.country || 'Global',
-        countryCode: overrides?.countryCode || 'ALL',
-        level: 1,
-        xp: 0,
-        vipTier: 'none',
-        activeFrameId: '',
-        activeEntryEffectId: '',
-        followersCount: 0,
-        followingCount: 0,
-        likesCount: 0,
-        isOnline: true,
-        lastActiveAt: serverTimestamp(),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      batch.set(profileRef, payload);
-      hasWrites = true;
-    }
-
-    if (!walletSnap.exists()) {
-      batch.set(walletRef, {
-        userId: uid,
-        coins: 0,
-        earnedDiamonds: 0,
-        totalSpent: 0,
-        totalPurchased: 0,
-        updatedAt: serverTimestamp(),
-      });
-      hasWrites = true;
-    }
-
-    if (!vipSnap.exists()) {
-      batch.set(vipRef, {
-        userId: uid,
-        tier: 'none',
-        planId: 'free',
-        status: 'active',
-        updatedAt: serverTimestamp(),
-      });
-      hasWrites = true;
-    }
-
-    if (hasWrites) {
-      await batch.commit();
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `users/${uid}`);
+  const existingPromise = inFlightUserInit.get(uid);
+  if (existingPromise) {
+    return existingPromise;
   }
+
+  const run = (async () => {
+    const userRef = doc(db, 'users', uid);
+    const profileRef = doc(db, 'profiles', uid);
+    const walletRef = doc(db, 'coinWallets', uid);
+    const vipRef = doc(db, 'vipMemberships', uid);
+
+    try {
+      const [userSnap, profileSnap, walletSnap, vipSnap] = await Promise.all([
+        getDoc(userRef),
+        getDoc(profileRef),
+        getDoc(walletRef),
+        getDoc(vipRef),
+      ]);
+
+      const batch = writeBatch(db);
+      let hasWrites = false;
+
+      if (!userSnap.exists()) {
+        const payload: Record<string, unknown> = {
+          uid,
+          role: 'user',
+          status: 'active',
+          ageVerified: true,
+          privacySettings: {
+            showOnlineStatus: true,
+            allowDMs: true,
+            allowRoomInvites: true,
+          },
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (user.email) payload.email = user.email.slice(0, 200);
+        if (user.phoneNumber) payload.phone = user.phoneNumber.slice(0, 32);
+        batch.set(userRef, payload);
+        hasWrites = true;
+      }
+
+      if (!profileSnap.exists()) {
+        const fallbackName =
+          overrides?.username ||
+          user.displayName ||
+          (user.email ? user.email.split('@')[0] : 'Creator');
+        const cleanName = sanitizeText(fallbackName, BLUEPRINT_LIMITS.USERNAME_MAX) || 'Creator';
+        const payload: Record<string, unknown> = {
+          uid,
+          xeqiId: generateNumericXeqiId(uid),
+          username: cleanName.length >= 2 ? cleanName : `${cleanName}01`,
+          bio: 'Live creator on XEQI LIVE.',
+          avatarUrl: user.photoURL ? user.photoURL.slice(0, 512) : '',
+          coverUrl: '',
+          country: overrides?.country || 'Global',
+          countryCode: overrides?.countryCode || 'ALL',
+          level: 1,
+          xp: 0,
+          vipTier: 'none',
+          activeFrameId: '',
+          activeEntryEffectId: '',
+          followersCount: 0,
+          followingCount: 0,
+          likesCount: 0,
+          isOnline: true,
+          lastActiveAt: serverTimestamp(),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        batch.set(profileRef, payload);
+        hasWrites = true;
+      }
+
+      if (!walletSnap.exists()) {
+        batch.set(walletRef, {
+          userId: uid,
+          coins: 0,
+          earnedDiamonds: 0,
+          totalSpent: 0,
+          totalPurchased: 0,
+          updatedAt: serverTimestamp(),
+        });
+        hasWrites = true;
+      }
+
+      if (!vipSnap.exists()) {
+        batch.set(vipRef, {
+          userId: uid,
+          tier: 'none',
+          planId: 'free',
+          status: 'active',
+          updatedAt: serverTimestamp(),
+        });
+        hasWrites = true;
+      }
+
+      if (hasWrites) {
+        await batch.commit();
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `users/${uid}`);
+    }
+  })().finally(() => {
+    inFlightUserInit.delete(uid);
+  });
+
+  inFlightUserInit.set(uid, run);
+  return run;
+}
+
+export async function ensureUserProfileExists(user: User): Promise<UserProfile> {
+  await ensureUserDocuments(user);
+  const snap = await getDoc(doc(db, 'profiles', user.uid));
+  if (!snap.exists()) {
+    throw new Error('User profile could not be loaded. Please sign out and sign back in.');
+  }
+  return snap.data() as UserProfile;
 }
 
 export async function initializeAdminCatalog(adminUid: string): Promise<void> {
@@ -252,29 +275,42 @@ export async function createLiveRoom(params: {
   countryCode: string;
   themeId: string;
 }): Promise<{ roomId: string; channelName: string }> {
+  const current = auth.currentUser;
+  if (!current || current.uid !== params.host.uid) {
+    throw new Error('Authentication session mismatch. Please sign in again.');
+  }
+  const profileSnap = await getDoc(doc(db, 'profiles', current.uid));
+  if (!profileSnap.exists()) {
+    throw new Error('Your creator profile is not initialized yet. Please wait a moment and try again.');
+  }
+  const liveProfile = profileSnap.data() as UserProfile;
+
   const roomId = generateId('live');
   const channelName = `live_${roomId}`.slice(0, 64);
   const cleanTitle = sanitizeText(params.title, BLUEPRINT_LIMITS.ROOM_TITLE_MAX);
   if (cleanTitle.length < BLUEPRINT_LIMITS.ROOM_TITLE_MIN) {
     throw new Error('Room title must be at least 2 characters.');
   }
+  const cleanHostName = sanitizeText(liveProfile.username || 'Creator', 64) || 'Creator';
+  const cleanAvatar = (liveProfile.avatarUrl || '').slice(0, 512);
+  const cleanCover = (liveProfile.coverUrl || liveProfile.avatarUrl || '').slice(0, 512);
 
   try {
     const batch = writeBatch(db);
     batch.set(doc(db, 'liveRooms', roomId), {
       id: roomId,
-      hostId: params.host.uid,
-      hostName: params.host.username,
-      hostAvatar: params.host.avatarUrl || '',
-      hostLevel: params.host.level || 1,
-      hostVipTier: params.host.vipTier || 'none',
+      hostId: current.uid,
+      hostName: cleanHostName,
+      hostAvatar: cleanAvatar,
+      hostLevel: Math.max(1, Number(liveProfile.level || 1)),
+      hostVipTier: liveProfile.vipTier || 'none',
       title: cleanTitle,
-      category: params.category.slice(0, 32),
-      country: params.country.slice(0, 64),
-      countryCode: params.countryCode.slice(0, 8),
+      category: sanitizeText(params.category, 32) || 'Chatting',
+      country: sanitizeText(params.country, 64) || 'Global',
+      countryCode: sanitizeText(params.countryCode, 8) || 'ALL',
       channelName,
-      themeId: params.themeId.slice(0, 64),
-      coverUrl: params.host.coverUrl || params.host.avatarUrl || '',
+      themeId: params.themeId.slice(0, 64) || 'theme_purple_aurora',
+      coverUrl: cleanCover,
       status: 'live',
       viewerCount: 1,
       likesCount: 0,
@@ -282,11 +318,11 @@ export async function createLiveRoom(params: {
       startedAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    batch.set(doc(db, 'liveRooms', roomId, 'participants', params.host.uid), {
-      userId: params.host.uid,
+    batch.set(doc(db, 'liveRooms', roomId, 'participants', current.uid), {
+      userId: current.uid,
       roomId,
-      username: params.host.username,
-      avatarUrl: params.host.avatarUrl || '',
+      username: cleanHostName,
+      avatarUrl: cleanAvatar,
       role: 'host',
       joinedAt: serverTimestamp(),
       lastSeenAt: serverTimestamp(),
@@ -302,14 +338,17 @@ export async function joinLiveRoomRecord(roomId: string, user: UserProfile, isHo
   try {
     const partRef = doc(db, 'liveRooms', roomId, 'participants', user.uid);
     const existing = await getDoc(partRef);
+    const existingData = existing.exists() ? existing.data() : null;
+    const cleanName = sanitizeText(user.username || 'Viewer', 64) || 'Viewer';
+    const cleanAvatar = (user.avatarUrl || '').slice(0, 512);
     const batch = writeBatch(db);
     batch.set(partRef, {
       userId: user.uid,
       roomId,
-      username: user.username,
-      avatarUrl: user.avatarUrl || '',
+      username: cleanName,
+      avatarUrl: cleanAvatar,
       role: isHost ? 'host' : 'audience',
-      joinedAt: existing.exists() ? existing.data().joinedAt : serverTimestamp(),
+      joinedAt: existingData?.joinedAt || serverTimestamp(),
       lastSeenAt: serverTimestamp(),
     });
     if (!existing.exists() && !isHost) {
@@ -322,12 +361,12 @@ export async function joinLiveRoomRecord(roomId: string, user: UserProfile, isHo
         id: joinCommentId,
         roomId,
         userId: user.uid,
-        username: user.username,
-        userAvatar: user.avatarUrl || '',
-        userLevel: user.level || 1,
+        username: cleanName,
+        userAvatar: cleanAvatar,
+        userLevel: Math.max(1, Number(user.level || 1)),
         vipTier: user.vipTier || 'none',
         type: 'join',
-        text: `${user.username} joined the live room`,
+        text: `${cleanName} joined the live room`.slice(0, 300),
         createdAt: serverTimestamp(),
       });
     }
@@ -340,14 +379,17 @@ export async function joinLiveRoomRecord(roomId: string, user: UserProfile, isHo
 export async function leaveLiveRoomRecord(roomId: string, uid: string, isHost: boolean): Promise<void> {
   try {
     const partRef = doc(db, 'liveRooms', roomId, 'participants', uid);
-    const snap = await getDoc(partRef);
+    const roomRef = doc(db, 'liveRooms', roomId);
+    const [snap, roomSnap] = await Promise.all([getDoc(partRef), getDoc(roomRef)]);
     if (!snap.exists() || isHost) return;
     const batch = writeBatch(db);
     batch.delete(partRef);
-    batch.update(doc(db, 'liveRooms', roomId), {
-      viewerCount: increment(-1),
-      updatedAt: serverTimestamp(),
-    });
+    if (roomSnap.exists() && roomSnap.data().status === 'live' && Number(roomSnap.data().viewerCount || 0) > 0) {
+      batch.update(roomRef, {
+        viewerCount: increment(-1),
+        updatedAt: serverTimestamp(),
+      });
+    }
     await batch.commit();
   } catch {
     // Non-fatal on room exit
@@ -419,6 +461,16 @@ export async function createPartyRoom(params: {
   maxSeats?: number;
   micMode?: PartyRoom['micMode'];
 }): Promise<{ roomId: string; channelName: string }> {
+  const current = auth.currentUser;
+  if (!current || current.uid !== params.owner.uid) {
+    throw new Error('Authentication session mismatch. Please sign in again.');
+  }
+  const profileSnap = await getDoc(doc(db, 'profiles', current.uid));
+  if (!profileSnap.exists()) {
+    throw new Error('Your creator profile is not initialized yet. Please wait a moment and try again.');
+  }
+  const ownerProfile = profileSnap.data() as UserProfile;
+
   const roomId = generateId('party');
   const channelName = `party_${roomId}`.slice(0, 64);
   const cleanName = sanitizeText(params.name, BLUEPRINT_LIMITS.ROOM_TITLE_MAX);
@@ -426,20 +478,22 @@ export async function createPartyRoom(params: {
     throw new Error('Party room name must be at least 2 characters.');
   }
   const seatsCount = Math.min(8, Math.max(4, params.maxSeats || 8));
+  const cleanOwnerName = sanitizeText(ownerProfile.username || 'Host', 64) || 'Host';
+  const cleanOwnerAvatar = (ownerProfile.avatarUrl || '').slice(0, 512);
 
   try {
     const batch = writeBatch(db);
     batch.set(doc(db, 'partyRooms', roomId), {
       id: roomId,
-      ownerId: params.owner.uid,
-      ownerName: params.owner.username,
-      ownerAvatar: params.owner.avatarUrl || '',
+      ownerId: current.uid,
+      ownerName: cleanOwnerName,
+      ownerAvatar: cleanOwnerAvatar,
       name: cleanName,
-      category: params.category.slice(0, 32),
-      country: params.country.slice(0, 64),
-      countryCode: params.countryCode.slice(0, 8),
+      category: sanitizeText(params.category, 32) || 'Chatting',
+      country: sanitizeText(params.country, 64) || 'Global',
+      countryCode: sanitizeText(params.countryCode, 8) || 'ALL',
       channelName,
-      themeId: params.themeId.slice(0, 64),
+      themeId: params.themeId.slice(0, 64) || 'theme_purple_aurora',
       status: 'active',
       memberCount: 1,
       maxSeats: seatsCount,
@@ -453,9 +507,9 @@ export async function createPartyRoom(params: {
       batch.set(doc(db, 'partyRooms', roomId, 'seats', String(i)), {
         seatIndex: i,
         roomId,
-        occupantId: isHostSeat ? params.owner.uid : '',
-        occupantName: isHostSeat ? params.owner.username : '',
-        occupantAvatar: isHostSeat ? params.owner.avatarUrl || '' : '',
+        occupantId: isHostSeat ? current.uid : '',
+        occupantName: isHostSeat ? cleanOwnerName : '',
+        occupantAvatar: isHostSeat ? cleanOwnerAvatar : '',
         isMuted: false,
         isLocked: false,
         micGranted: isHostSeat,
@@ -463,11 +517,11 @@ export async function createPartyRoom(params: {
       });
     }
 
-    batch.set(doc(db, 'partyRooms', roomId, 'participants', params.owner.uid), {
-      userId: params.owner.uid,
+    batch.set(doc(db, 'partyRooms', roomId, 'participants', current.uid), {
+      userId: current.uid,
       roomId,
-      username: params.owner.username,
-      avatarUrl: params.owner.avatarUrl || '',
+      username: cleanOwnerName,
+      avatarUrl: cleanOwnerAvatar,
       role: 'owner',
       joinedAt: serverTimestamp(),
       lastSeenAt: serverTimestamp(),
@@ -484,14 +538,17 @@ export async function joinPartyRoomRecord(roomId: string, user: UserProfile, isO
   try {
     const partRef = doc(db, 'partyRooms', roomId, 'participants', user.uid);
     const existing = await getDoc(partRef);
+    const existingData = existing.exists() ? existing.data() : null;
+    const cleanName = sanitizeText(user.username || 'Member', 64) || 'Member';
+    const cleanAvatar = (user.avatarUrl || '').slice(0, 512);
     const batch = writeBatch(db);
     batch.set(partRef, {
       userId: user.uid,
       roomId,
-      username: user.username,
-      avatarUrl: user.avatarUrl || '',
+      username: cleanName,
+      avatarUrl: cleanAvatar,
       role: isOwner ? 'owner' : 'listener',
-      joinedAt: existing.exists() ? existing.data().joinedAt : serverTimestamp(),
+      joinedAt: existingData?.joinedAt || serverTimestamp(),
       lastSeenAt: serverTimestamp(),
     });
     if (!existing.exists() && !isOwner) {
@@ -509,27 +566,35 @@ export async function joinPartyRoomRecord(roomId: string, user: UserProfile, isO
 export async function leavePartyRoomRecord(roomId: string, uid: string, isOwner: boolean): Promise<void> {
   try {
     const partRef = doc(db, 'partyRooms', roomId, 'participants', uid);
-    const snap = await getDoc(partRef);
+    const roomRef = doc(db, 'partyRooms', roomId);
+    const [snap, roomSnap] = await Promise.all([getDoc(partRef), getDoc(roomRef)]);
     if (!snap.exists() || isOwner) return;
-    const seatsSnap = await getDocs(
-      query(collection(db, 'partyRooms', roomId, 'seats'), where('occupantId', '==', uid), limit(2))
-    );
+
     const batch = writeBatch(db);
-    seatsSnap.forEach((s) => {
-      batch.update(s.ref, {
-        occupantId: '',
-        occupantName: '',
-        occupantAvatar: '',
-        isMuted: false,
-        micGranted: false,
-        updatedAt: serverTimestamp(),
-      });
-    });
     batch.delete(partRef);
-    batch.update(doc(db, 'partyRooms', roomId), {
-      memberCount: increment(-1),
-      updatedAt: serverTimestamp(),
-    });
+
+    if (roomSnap.exists() && roomSnap.data().status === 'active') {
+      const seatsSnap = await getDocs(
+        query(collection(db, 'partyRooms', roomId, 'seats'), where('occupantId', '==', uid), limit(2))
+      );
+      seatsSnap.forEach((s) => {
+        batch.update(s.ref, {
+          occupantId: '',
+          occupantName: '',
+          occupantAvatar: '',
+          isMuted: false,
+          micGranted: false,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      if (Number(roomSnap.data().memberCount || 0) > 0) {
+        batch.update(roomRef, {
+          memberCount: increment(-1),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+
     await batch.commit();
   } catch {
     // Non-fatal on exit

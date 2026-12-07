@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { collection, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
+import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { Coins, Send, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { DEFAULT_GIFTS } from '../lib/catalogDefaults';
@@ -57,14 +57,15 @@ export const GiftSheetModal: React.FC<GiftSheetModalProps> = ({
     const q = query(
       collection(db, 'gifts'),
       where('isActive', '==', true),
-      orderBy('sortOrder', 'asc'),
       limit(60)
     );
     const unsub = onSnapshot(
       q,
       (snap) => {
         if (!snap.empty) {
-          const rows = snap.docs.map((d) => d.data() as GiftItem);
+          const rows = snap.docs
+            .map((d) => d.data() as GiftItem)
+            .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
           setGifts(rows);
           setCatalogLive(true);
         } else {

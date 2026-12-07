@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { collection, doc, limit, onSnapshot, orderBy, query, updateDoc, where } from 'firebase/firestore';
+import { collection, doc, limit, onSnapshot, query, updateDoc, where } from 'firebase/firestore';
 import { Bell, Gift, Heart, Mail, Radio, Send, UserPlus } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
@@ -26,11 +26,13 @@ export const InboxView: React.FC<InboxViewProps> = ({ onOpenRoomById }) => {
       query(
         collection(db, 'notifications'),
         where('userId', '==', firebaseUser.uid),
-        orderBy('createdAt', 'desc'),
         limit(50)
       ),
       (snap) => {
-        setNotifications(snap.docs.map((d) => d.data() as AppNotification));
+        const list = snap.docs
+          .map((d) => d.data() as AppNotification)
+          .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+        setNotifications(list);
       },
       (err) => handleFirestoreError(err, OperationType.LIST, 'notifications')
     );
@@ -39,18 +41,23 @@ export const InboxView: React.FC<InboxViewProps> = ({ onOpenRoomById }) => {
       query(
         collection(db, 'messages'),
         where('participantIds', 'array-contains', firebaseUser.uid),
-        orderBy('createdAt', 'desc'),
         limit(80)
       ),
       (snap) => {
-        setMessages(snap.docs.map((d) => d.data() as DirectMessage));
+        const list = snap.docs
+          .map((d) => d.data() as DirectMessage)
+          .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+        setMessages(list);
       },
       (err) => handleFirestoreError(err, OperationType.LIST, 'messages')
     );
 
-    const unsubProfiles = onSnapshot(query(collection(db, 'profiles'), limit(30)), (snap) => {
-      setUsers(snap.docs.map((d) => d.data() as UserProfile).filter((p) => p.uid !== firebaseUser.uid));
-    });
+    const unsubProfiles = onSnapshot(
+      query(collection(db, 'profiles'), where('level', '>=', 1), limit(30)),
+      (snap) => {
+        setUsers(snap.docs.map((d) => d.data() as UserProfile).filter((p) => p.uid !== firebaseUser.uid));
+      }
+    );
 
     return () => {
       unsubNotifs();

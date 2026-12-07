@@ -52,11 +52,17 @@ class AgoraRoomController {
       body: JSON.stringify(params),
     });
 
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.message || data.error || 'Failed to obtain Agora channel token.');
+    const rawText = await res.text();
+    let data: Record<string, unknown> = {};
+    try {
+      data = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
+    } catch {
+      throw new Error(`Agora token endpoint returned non-JSON response (HTTP ${res.status}).`);
     }
-    return data as AgoraTokenResponse;
+    if (!res.ok) {
+      throw new Error(String(data.message || data.error || `Failed to obtain Agora channel token (HTTP ${res.status}).`));
+    }
+    return data as unknown as AgoraTokenResponse;
   }
 
   /**

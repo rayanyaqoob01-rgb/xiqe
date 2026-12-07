@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { collection, doc, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
+import { collection, doc, limit, onSnapshot, query, where } from 'firebase/firestore';
 import {
   CheckCircle2,
   Coins,
@@ -65,7 +65,13 @@ export const StoreView: React.FC = () => {
     const unsubGifts = onSnapshot(
       query(collection(db, 'gifts'), where('isActive', '==', true), limit(50)),
       (snap) => {
-        if (!snap.empty) setGifts(snap.docs.map((d) => d.data() as GiftItem));
+        if (!snap.empty) {
+          setGifts(
+            snap.docs
+              .map((d) => d.data() as GiftItem)
+              .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+          );
+        }
       }
     );
 
@@ -80,11 +86,13 @@ export const StoreView: React.FC = () => {
       query(
         collection(db, 'coinTransactions'),
         where('userId', '==', firebaseUser.uid),
-        orderBy('createdAt', 'desc'),
         limit(40)
       ),
       (snap) => {
-        setTransactions(snap.docs.map((d) => d.data() as CoinTransaction));
+        const list = snap.docs
+          .map((d) => d.data() as CoinTransaction)
+          .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+        setTransactions(list);
       },
       (err) => handleFirestoreError(err, OperationType.LIST, 'coinTransactions')
     );

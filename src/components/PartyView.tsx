@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { collection, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
+import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { Mic, Search, Users, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { COUNTRIES, DEFAULT_THEMES, PARTY_CATEGORIES } from '../lib/catalogDefaults';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { createPartyRoom } from '../lib/firestoreService';
+import { createPartyRoom, ensureUserProfileExists } from '../lib/firestoreService';
 import type { PartyRoom } from '../types/xeqi';
 
 interface PartyViewProps {
@@ -35,13 +35,15 @@ export const PartyView: React.FC<PartyViewProps> = ({ onEnterParty }) => {
     const q = query(
       collection(db, 'partyRooms'),
       where('status', '==', 'active'),
-      orderBy('memberCount', 'desc'),
-      limit(40)
+      limit(60)
     );
     const unsub = onSnapshot(
       q,
       (snap) => {
-        setRooms(snap.docs.map((d) => d.data() as PartyRoom));
+        const list = snap.docs
+          .map((d) => d.data() as PartyRoom)
+          .sort((a, b) => (b.memberCount || 0) - (a.memberCount || 0));
+        setRooms(list);
         setLoading(false);
       },
       (err) => {
@@ -74,13 +76,17 @@ export const PartyView: React.FC<PartyViewProps> = ({ onEnterParty }) => {
 
   const handleCreateParty = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!profile) return;
+    if (!firebaseUser) {
+      setCreateError('Please sign in with a verified account to create a party room.');
+      return;
+    }
     setCreating(true);
     setCreateError('');
     try {
+      const ownerProfile = profile ?? (await ensureUserProfileExists(firebaseUser));
       const selectedCountry = COUNTRIES.find((c) => c.code === roomCountry) || COUNTRIES[1];
       const { roomId } = await createPartyRoom({
-        owner: profile,
+        owner: ownerProfile,
         name,
         category,
         country: selectedCountry.name,
@@ -93,9 +99,9 @@ export const PartyView: React.FC<PartyViewProps> = ({ onEnterParty }) => {
       setName('');
       onEnterParty({
         id: roomId,
-        ownerId: profile.uid,
-        ownerName: profile.username,
-        ownerAvatar: profile.avatarUrl,
+        ownerId: ownerProfile.uid,
+        ownerName: ownerProfile.username,
+        ownerAvatar: ownerProfile.avatarUrl,
         name: name.trim(),
         category,
         country: selectedCountry.name,
@@ -106,8 +112,8 @@ export const PartyView: React.FC<PartyViewProps> = ({ onEnterParty }) => {
         memberCount: 1,
         maxSeats,
         micMode,
-        createdAt: profile.createdAt,
-        updatedAt: profile.updatedAt,
+        createdAt: ownerProfile.createdAt,
+        updatedAt: ownerProfile.updatedAt,
       });
     } catch (err) {
       setCreateError(err instanceof Error ? err.message : 'Failed to create party room.');

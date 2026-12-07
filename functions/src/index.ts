@@ -6,7 +6,9 @@ import { RtcRole, RtcTokenBuilder } from 'agora-token';
 import { z } from 'zod';
 
 initializeApp();
-const db = getFirestore();
+const FIRESTORE_DATABASE_ID =
+  process.env.FIRESTORE_DATABASE_ID || 'ai-studio-25edb3a3-2118-4c07-a147-f89ec5c4dd41';
+const db = getFirestore(FIRESTORE_DATABASE_ID);
 
 function assertVerifiedAuth(auth: { uid: string; token: Record<string, unknown> } | undefined) {
   if (!auth) {
@@ -68,31 +70,39 @@ export const generateAgoraToken = onCall(
 export const startLiveSession = onCall(async (request) => {
   const auth = assertVerifiedAuth(request.auth);
   const schema = z.object({
-    title: z.string().min(2).max(80),
-    category: z.string().min(1).max(32),
-    country: z.string().min(1).max(64),
-    countryCode: z.string().min(1).max(8),
-    themeId: z.string().min(1).max(64),
+    title: z.string().trim().min(2).max(80),
+    category: z.string().trim().min(1).max(32),
+    country: z.string().trim().min(1).max(64),
+    countryCode: z.string().trim().min(1).max(8),
+    themeId: z.string().trim().min(1).max(64),
   });
   const parsed = schema.safeParse(request.data);
   if (!parsed.success) {
     throw new HttpsError('invalid-argument', parsed.error.message);
   }
 
-  const profileSnap = await db.collection('profiles').doc(auth.uid).get();
+  const [userSnap, profileSnap] = await Promise.all([
+    db.collection('users').doc(auth.uid).get(),
+    db.collection('profiles').doc(auth.uid).get(),
+  ]);
+  if (userSnap.exists && userSnap.data()?.status !== 'active') {
+    throw new HttpsError('permission-denied', 'Account is restricted from broadcasting.');
+  }
   if (!profileSnap.exists) {
     throw new HttpsError('not-found', 'User profile not found.');
   }
+
   const profile = profileSnap.data()!;
   const roomRef = db.collection('liveRooms').doc();
-  const channelName = `live_${roomRef.id}`;
+  const channelName = `live_${roomRef.id}`.slice(0, 64);
 
-  await roomRef.set({
+  const batch = db.batch();
+  batch.set(roomRef, {
     id: roomRef.id,
     hostId: auth.uid,
-    hostName: profile.username,
-    hostAvatar: profile.avatarUrl || '',
-    hostLevel: profile.level || 1,
+    hostName: String(profile.username || 'Creator').slice(0, 64),
+    hostAvatar: String(profile.avatarUrl || '').slice(0, 512),
+    hostLevel: Number(profile.level || 1),
     hostVipTier: profile.vipTier || 'none',
     title: parsed.data.title,
     category: parsed.data.category,
@@ -100,6 +110,7 @@ export const startLiveSession = onCall(async (request) => {
     countryCode: parsed.data.countryCode,
     channelName,
     themeId: parsed.data.themeId,
+    coverUrl: String(profile.coverUrl || profile.avatarUrl || '').slice(0, 512),
     status: 'live',
     viewerCount: 1,
     likesCount: 0,
@@ -107,6 +118,16 @@ export const startLiveSession = onCall(async (request) => {
     startedAt: FieldValue.serverTimestamp(),
     updatedAt: FieldValue.serverTimestamp(),
   });
+  batch.set(roomRef.collection('participants').doc(auth.uid), {
+    userId: auth.uid,
+    roomId: roomRef.id,
+    username: String(profile.username || 'Creator').slice(0, 64),
+    avatarUrl: String(profile.avatarUrl || '').slice(0, 512),
+    role: 'host',
+    joinedAt: FieldValue.serverTimestamp(),
+    lastSeenAt: FieldValue.serverTimestamp(),
+  });
+  await batch.commit();
 
   return { roomId: roomRef.id, channelName };
 });
@@ -120,6 +141,108 @@ export const endLiveSession = onCall(async (request) => {
 
   const room = roomSnap.data()!;
   if (room.hostId !== auth.uid) {
+    await assertAdmin(auth.uid, auth.token);
+  }
+
+  await roomRef.update({
+    status: 'ended',
+    endedAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+  return { success: true };
+});
+
+export const startPartySession = onCall(async (request) => {
+  const auth = assertVerifiedAuth(request.auth);
+  const schema = z.object({
+    name: z.string().trim().min(2).max(80),
+    category: z.string().trim().min(1).max(32),
+    country: z.string().trim().min(1).max(64),
+    countryCode: z.string().trim().min(1).max(8),
+    themeId: z.string().trim().min(1).max(64),
+    maxSeats: z.number().int().min(4).max(8).default(8),
+    micMode: z.enum(['open', 'request', 'host_only']).default('open'),
+  });
+  const parsed = schema.safeParse(request.data);
+  if (!parsed.success) {
+    throw new HttpsError('invalid-argument', parsed.error.message);
+  }
+
+  const [userSnap, profileSnap] = await Promise.all([
+    db.collection('users').doc(auth.uid).get(),
+    db.collection('profiles').doc(auth.uid).get(),
+  ]);
+  if (userSnap.exists && userSnap.data()?.status !== 'active') {
+    throw new HttpsError('permission-denied', 'Account is restricted from hosting party rooms.');
+  }
+  if (!profileSnap.exists) {
+    throw new HttpsError('not-found', 'User profile not found.');
+  }
+
+  const profile = profileSnap.data()!;
+  const roomRef = db.collection('partyRooms').doc();
+  const channelName = `party_${roomRef.id}`.slice(0, 64);
+  const ownerName = String(profile.username || 'Host').slice(0, 64);
+  const ownerAvatar = String(profile.avatarUrl || '').slice(0, 512);
+
+  const batch = db.batch();
+  batch.set(roomRef, {
+    id: roomRef.id,
+    ownerId: auth.uid,
+    ownerName,
+    ownerAvatar,
+    name: parsed.data.name,
+    category: parsed.data.category,
+    country: parsed.data.country,
+    countryCode: parsed.data.countryCode,
+    channelName,
+    themeId: parsed.data.themeId,
+    status: 'active',
+    memberCount: 1,
+    maxSeats: parsed.data.maxSeats,
+    micMode: parsed.data.micMode,
+    createdAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+
+  for (let i = 0; i < parsed.data.maxSeats; i++) {
+    const isHostSeat = i === 0;
+    batch.set(roomRef.collection('seats').doc(String(i)), {
+      seatIndex: i,
+      roomId: roomRef.id,
+      occupantId: isHostSeat ? auth.uid : '',
+      occupantName: isHostSeat ? ownerName : '',
+      occupantAvatar: isHostSeat ? ownerAvatar : '',
+      isMuted: false,
+      isLocked: false,
+      micGranted: isHostSeat,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  }
+
+  batch.set(roomRef.collection('participants').doc(auth.uid), {
+    userId: auth.uid,
+    roomId: roomRef.id,
+    username: ownerName,
+    avatarUrl: ownerAvatar,
+    role: 'owner',
+    joinedAt: FieldValue.serverTimestamp(),
+    lastSeenAt: FieldValue.serverTimestamp(),
+  });
+
+  await batch.commit();
+  return { roomId: roomRef.id, channelName };
+});
+
+export const endPartySession = onCall(async (request) => {
+  const auth = assertVerifiedAuth(request.auth);
+  const roomId = z.string().min(1).max(128).parse(request.data?.roomId);
+  const roomRef = db.collection('partyRooms').doc(roomId);
+  const roomSnap = await roomRef.get();
+  if (!roomSnap.exists) throw new HttpsError('not-found', 'Party room not found.');
+
+  const room = roomSnap.data()!;
+  if (room.ownerId !== auth.uid) {
     await assertAdmin(auth.uid, auth.token);
   }
 

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { COUNTRIES } from '../lib/catalogDefaults';
+import { formatFirebaseAuthError } from '../lib/firebase';
 import { XeqiLogo } from './XeqiLogo';
 
 type AuthMode = 'welcome' | 'email_login' | 'email_signup' | 'phone' | 'forgot';
@@ -92,7 +93,7 @@ export const AuthScreen: React.FC<{ needsVerificationOnly?: boolean }> = ({ need
                     setInfoMsg('Email is not verified yet. Please check your inbox and click the link.');
                   }
                 } catch (err) {
-                  setErrorMsg(err instanceof Error ? err.message : 'Unable to refresh verification state.');
+                  setErrorMsg(formatFirebaseAuthError(err));
                 } finally {
                   setBusy(false);
                 }
@@ -112,7 +113,7 @@ export const AuthScreen: React.FC<{ needsVerificationOnly?: boolean }> = ({ need
                   await resendVerificationEmail();
                   setInfoMsg('Verification email resent. Check your inbox and spam folder.');
                 } catch (err) {
-                  setErrorMsg(err instanceof Error ? err.message : 'Failed to resend verification email.');
+                  setErrorMsg(formatFirebaseAuthError(err));
                 } finally {
                   setBusy(false);
                 }
@@ -144,7 +145,7 @@ export const AuthScreen: React.FC<{ needsVerificationOnly?: boolean }> = ({ need
     try {
       await loginWithGoogle();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Google sign-in failed.');
+      setErrorMsg(formatFirebaseAuthError(err));
     } finally {
       setBusy(false);
     }
@@ -176,7 +177,7 @@ export const AuthScreen: React.FC<{ needsVerificationOnly?: boolean }> = ({ need
         setInfoMsg('Password reset link sent to your email address.');
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Authentication failed.');
+      setErrorMsg(formatFirebaseAuthError(err));
     } finally {
       setBusy(false);
     }
@@ -199,7 +200,7 @@ export const AuthScreen: React.FC<{ needsVerificationOnly?: boolean }> = ({ need
         await confirmation.confirm(otp);
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Phone authentication requires Firebase Phone Auth enabled in Firebase Console.');
+      setErrorMsg(formatFirebaseAuthError(err));
     } finally {
       setBusy(false);
     }

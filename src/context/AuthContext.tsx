@@ -3,6 +3,7 @@ import {
   ConfirmationResult,
   createUserWithEmailAndPassword,
   deleteUser,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   RecaptchaVerifier,
@@ -12,13 +13,14 @@ import {
   signInWithEmailAndPassword,
   signInWithPhoneNumber,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   updateProfile,
   User,
 } from 'firebase/auth';
 import { collection, deleteDoc, doc, limit, onSnapshot, query, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { ensureUserDocuments } from '../lib/firestoreService';
+import { ensureUserDocuments, updateProfileInfo } from '../lib/firestoreService';
 import type {
   BlockedUser,
   CoinWallet,
@@ -74,10 +76,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [hasAdminDoc, setHasAdminDoc] = useState(false);
 
   useEffect(() => {
+    void getRedirectResult(auth)
+      .then(async (res) => {
+        if (res?.user) {
+          await ensureUserDocuments(res.user);
+        }
+      })
+      .catch((err) => {
+        console.error('Google redirect sign-in error:', err);
+      });
+
     const unsub = onAuthStateChanged(auth, async (user) => {
+      setAuthReady(false);
       setFirebaseUser(user);
       if (user) {
-        await ensureUserDocuments(user);
+        try {
+          await ensureUserDocuments(user);
+        } catch (err) {
+          console.error('Failed to initialize user documents:', err);
+        }
       } else {
         setUserPrivate(null);
         setProfile(null);
@@ -189,8 +206,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const loginWithGoogle = async () => {
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
-    const cred = await signInWithPopup(auth, provider);
-    await ensureUserDocuments(cred.user);
+    try {
+      const cred = await signInWithPopup(auth, provider);
+      await ensureUserDocuments(cred.user);
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: string }).code || '')
+          : '';
+      if (code === 'auth/popup-blocked') {
+        await signInWithRedirect(auth, provider);
+        return;
+      }
+      throw err;
+    }
   };
 
   const loginWithEmail = async (email: string, password: string) => {
@@ -208,6 +237,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const cred = await createUserWithEmailAndPassword(auth, params.email.trim(), params.password);
     await updateProfile(cred.user, { displayName: params.username.trim() });
     await ensureUserDocuments(cred.user, {
+      username: params.username.trim(),
+      country: params.country,
+      countryCode: params.countryCode,
+    });
+    await updateProfileInfo(cred.user.uid, {
       username: params.username.trim(),
       country: params.country,
       countryCode: params.countryCode,

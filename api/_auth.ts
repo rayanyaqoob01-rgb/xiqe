@@ -1,0 +1,93 @@
+import fs from 'fs';
+import path from 'path';
+import { getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
+
+export interface VercelLikeRequest {
+  method?: string;
+  headers: Record<string, string | string[] | undefined>;
+  body?: unknown;
+}
+
+export interface VercelLikeResponse {
+  status: (code: number) => VercelLikeResponse;
+  json: (body: unknown) => void;
+  setHeader: (name: string, value: string) => void;
+}
+
+export interface VerifiedAuthUser {
+  uid: string;
+  email?: string;
+  emailVerified: boolean;
+  phoneNumber?: string;
+}
+
+export function getFirebaseProjectId(): string {
+  const envId = process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID;
+  if (envId) return envId;
+  const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+  if (fs.existsSync(configPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+      if (typeof parsed.projectId === 'string') return parsed.projectId;
+    } catch {
+      // Ignore parse failure
+    }
+  }
+  return '';
+}
+
+export function ensureAdminApp(): boolean {
+  const projectId = getFirebaseProjectId();
+  if (!projectId || projectId === 'remixed-project-id') return false;
+  if (!getApps().length) {
+    initializeApp({ projectId });
+  } else {
+    getApp();
+  }
+  return true;
+}
+
+export async function verifyBearerUser(
+  req: VercelLikeRequest,
+  res: VercelLikeResponse
+): Promise<VerifiedAuthUser | null> {
+  const rawAuth = req.headers.authorization;
+  const authHeader = Array.isArray(rawAuth) ? rawAuth[0] : rawAuth;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'UNAUTHORIZED', message: 'Missing Firebase ID token.' });
+    return null;
+  }
+
+  const idToken = authHeader.slice(7).trim();
+  if (!idToken) {
+    res.status(401).json({ error: 'UNAUTHORIZED', message: 'Empty Firebase ID token.' });
+    return null;
+  }
+
+  if (!ensureAdminApp()) {
+    res.status(503).json({ error: 'FIREBASE_NOT_CONFIGURED', message: 'Firebase project is not configured.' });
+    return null;
+  }
+
+  try {
+    const decoded = await getAuth().verifyIdToken(idToken);
+    return {
+      uid: decoded.uid,
+      email: decoded.email,
+      emailVerified: Boolean(decoded.email_verified),
+      phoneNumber: decoded.phone_number,
+    };
+  } catch (error) {
+    res.status(401).json({
+      error: 'INVALID_TOKEN',
+      message: error instanceof Error ? error.message : 'Invalid or expired authentication token.',
+    });
+    return null;
+  }
+}
+
+export function applySecurityHeaders(res: VercelLikeResponse) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+}

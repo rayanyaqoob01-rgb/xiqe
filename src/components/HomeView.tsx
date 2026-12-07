@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { collection, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
+import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { Eye, Radio, Search, Sparkles, Video, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { COUNTRIES, DEFAULT_THEMES, LIVE_CATEGORIES } from '../lib/catalogDefaults';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { createLiveRoom } from '../lib/firestoreService';
+import { createLiveRoom, ensureUserProfileExists } from '../lib/firestoreService';
 import type { LiveRoom } from '../types/xeqi';
 
 interface HomeViewProps {
@@ -34,13 +34,15 @@ export const HomeView: React.FC<HomeViewProps> = ({ onEnterRoom }) => {
     const q = query(
       collection(db, 'liveRooms'),
       where('status', '==', 'live'),
-      orderBy('viewerCount', 'desc'),
-      limit(40)
+      limit(60)
     );
     const unsub = onSnapshot(
       q,
       (snap) => {
-        setRooms(snap.docs.map((d) => d.data() as LiveRoom));
+        const list = snap.docs
+          .map((d) => d.data() as LiveRoom)
+          .sort((a, b) => (b.viewerCount || 0) - (a.viewerCount || 0));
+        setRooms(list);
         setLoading(false);
       },
       (err) => {
@@ -73,13 +75,17 @@ export const HomeView: React.FC<HomeViewProps> = ({ onEnterRoom }) => {
 
   const handleGoLive = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!profile) return;
+    if (!firebaseUser) {
+      setCreateError('Please sign in with a verified account to start a live broadcast.');
+      return;
+    }
     setCreating(true);
     setCreateError('');
     try {
+      const hostProfile = profile ?? (await ensureUserProfileExists(firebaseUser));
       const selectedCountry = COUNTRIES.find((c) => c.code === roomCountry) || COUNTRIES[1];
       const { roomId } = await createLiveRoom({
-        host: profile,
+        host: hostProfile,
         title,
         category,
         country: selectedCountry.name,
@@ -90,11 +96,11 @@ export const HomeView: React.FC<HomeViewProps> = ({ onEnterRoom }) => {
       setTitle('');
       onEnterRoom({
         id: roomId,
-        hostId: profile.uid,
-        hostName: profile.username,
-        hostAvatar: profile.avatarUrl,
-        hostLevel: profile.level,
-        hostVipTier: profile.vipTier,
+        hostId: hostProfile.uid,
+        hostName: hostProfile.username,
+        hostAvatar: hostProfile.avatarUrl,
+        hostLevel: hostProfile.level,
+        hostVipTier: hostProfile.vipTier,
         title: title.trim(),
         category,
         country: selectedCountry.name,
@@ -105,8 +111,8 @@ export const HomeView: React.FC<HomeViewProps> = ({ onEnterRoom }) => {
         viewerCount: 1,
         likesCount: 0,
         giftTotalCoins: 0,
-        startedAt: profile.createdAt,
-        updatedAt: profile.updatedAt,
+        startedAt: hostProfile.createdAt,
+        updatedAt: hostProfile.updatedAt,
       });
     } catch (err) {
       setCreateError(err instanceof Error ? err.message : 'Unable to start live stream.');

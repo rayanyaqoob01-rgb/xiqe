@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { collection, doc, limit, onSnapshot, orderBy, query, serverTimestamp, updateDoc, where } from 'firebase/firestore';
+import { collection, doc, limit, onSnapshot, query, serverTimestamp, updateDoc, where } from 'firebase/firestore';
 import {
   Camera,
   Coins,
@@ -53,11 +53,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onOpenVipStore, onOpen
     const q = query(
       collection(db, 'reports'),
       where('reporterId', '==', firebaseUser.uid),
-      orderBy('createdAt', 'desc'),
-      limit(15)
+      limit(25)
     );
     const unsub = onSnapshot(q, (snap) => {
-      setReports(snap.docs.map((d) => d.data() as ModerationReport));
+      const list = snap.docs
+        .map((d) => d.data() as ModerationReport)
+        .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+      setReports(list);
     });
     return unsub;
   }, [firebaseUser]);

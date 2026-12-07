@@ -426,7 +426,7 @@ service cloud.firestore {
     // 6. Public Profiles & Follow Graph
     match /profiles/{userId} {
       allow get: if isValidId(userId) && isSignedIn();
-      allow list: if isSignedIn() && existing().uid is string;
+      allow list: if isAdmin() || (isSignedIn() && existing().level >= 1);
       allow create: if isValidId(userId) && isOwner(userId) &&
         isValidProfile(incoming(), userId) &&
         incoming().level == 1 &&
@@ -482,7 +482,7 @@ service cloud.firestore {
 
       match /followers/{followerId} {
         allow get: if isValidId(userId) && isValidId(followerId) && isSignedIn();
-        allow list: if isValidId(userId) && isSignedIn() && existing().followerId is string;
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
         allow create: if isValidId(userId) && isValidId(followerId) && isVerified() &&
           request.auth.uid == followerId &&
           isValidFollow(incoming()) &&
@@ -494,7 +494,7 @@ service cloud.firestore {
 
       match /following/{targetId} {
         allow get: if isValidId(userId) && isValidId(targetId) && isSignedIn();
-        allow list: if isValidId(userId) && isSignedIn() && existing().targetId is string;
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
         allow create: if isValidId(userId) && isValidId(targetId) && isVerified() &&
           isOwner(userId) &&
           isValidFollow(incoming()) &&
@@ -517,11 +517,10 @@ service cloud.firestore {
     // 8. Live Streaming Rooms & Subcollections
     match /liveRooms/{roomId} {
       allow get: if isValidId(roomId) && isSignedIn();
-      allow list: if isSignedIn() && (
+      allow list: if isAdmin() || (isSignedIn() && (
         existing().status == 'live' ||
-        existing().hostId == request.auth.uid ||
-        isAdmin()
-      );
+        existing().hostId == request.auth.uid
+      ));
       allow create: if isValidId(roomId) && isVerified() &&
         isValidLiveRoom(incoming(), roomId) &&
         incoming().hostId == request.auth.uid &&
@@ -558,24 +557,26 @@ service cloud.firestore {
 
       match /comments/{commentId} {
         allow get: if isValidId(roomId) && isValidId(commentId) && isSignedIn();
-        allow list: if isValidId(roomId) && isSignedIn() && existing().roomId == roomId;
+        allow list: if isValidId(roomId) && isSignedIn() &&
+          exists(/databases/$(database)/documents/liveRooms/$(roomId));
         allow create: if isValidId(roomId) && isValidId(commentId) && isVerified() &&
           isValidRoomComment(incoming(), commentId, roomId) &&
           incoming().userId == request.auth.uid &&
           incoming().createdAt == request.time &&
-          get(/databases/$(database)/documents/liveRooms/$(roomId)).data.status == 'live';
+          getAfter(/databases/$(database)/documents/liveRooms/$(roomId)).data.status == 'live';
         allow delete: if isValidId(roomId) && isValidId(commentId) &&
           (isAdmin() || get(/databases/$(database)/documents/liveRooms/$(roomId)).data.hostId == request.auth.uid);
       }
 
       match /participants/{userId} {
         allow get: if isValidId(roomId) && isValidId(userId) && isSignedIn();
-        allow list: if isValidId(roomId) && isSignedIn() && existing().roomId == roomId;
+        allow list: if isValidId(roomId) && isSignedIn() &&
+          exists(/databases/$(database)/documents/liveRooms/$(roomId));
         allow create, update: if isValidId(roomId) && isValidId(userId) && isVerified() &&
           isOwner(userId) &&
           isValidParticipant(incoming(), userId, roomId) &&
           incoming().lastSeenAt == request.time &&
-          exists(/databases/$(database)/documents/liveRooms/$(roomId));
+          existsAfter(/databases/$(database)/documents/liveRooms/$(roomId));
         allow delete: if isValidId(roomId) && isValidId(userId) &&
           (isOwner(userId) || isAdmin() || get(/databases/$(database)/documents/liveRooms/$(roomId)).data.hostId == request.auth.uid);
       }
@@ -584,11 +585,10 @@ service cloud.firestore {
     // 9. Voice Party Rooms, Seats & Subcollections
     match /partyRooms/{roomId} {
       allow get: if isValidId(roomId) && isSignedIn();
-      allow list: if isSignedIn() && (
+      allow list: if isAdmin() || (isSignedIn() && (
         existing().status == 'active' ||
-        existing().ownerId == request.auth.uid ||
-        isAdmin()
-      );
+        existing().ownerId == request.auth.uid
+      ));
       allow create: if isValidId(roomId) && isVerified() &&
         isValidPartyRoom(incoming(), roomId) &&
         incoming().ownerId == request.auth.uid &&
@@ -617,11 +617,12 @@ service cloud.firestore {
 
       match /seats/{seatIndex} {
         allow get: if isValidId(roomId) && isSignedIn();
-        allow list: if isValidId(roomId) && isSignedIn() && existing().roomId == roomId;
+        allow list: if isValidId(roomId) && isSignedIn() &&
+          exists(/databases/$(database)/documents/partyRooms/$(roomId));
         allow create: if isValidId(roomId) && isVerified() &&
           isValidPartySeat(incoming(), seatIndex, roomId) &&
           incoming().updatedAt == request.time &&
-          get(/databases/$(database)/documents/partyRooms/$(roomId)).data.ownerId == request.auth.uid;
+          getAfter(/databases/$(database)/documents/partyRooms/$(roomId)).data.ownerId == request.auth.uid;
         allow update: if isValidId(roomId) && isVerified() &&
           isValidPartySeat(incoming(), seatIndex, roomId) &&
           incoming().seatIndex == existing().seatIndex &&
@@ -635,32 +636,35 @@ service cloud.firestore {
              incoming().isLocked == existing().isLocked &&
              get(/databases/$(database)/documents/partyRooms/$(roomId)).data.micMode == 'open') ||
             (existing().occupantId == request.auth.uid &&
-             (incoming().occupantId == request.auth.uid || incoming().occupantId == '') &&
-             incoming().isLocked == existing().isLocked &&
-             incoming().micGranted == existing().micGranted)
+             incoming().isLocked == existing().isLocked && (
+              (incoming().occupantId == request.auth.uid && incoming().micGranted == existing().micGranted) ||
+              (incoming().occupantId == '' && incoming().micGranted == false)
+             ))
           );
       }
 
       match /messages/{messageId} {
         allow get: if isValidId(roomId) && isValidId(messageId) && isSignedIn();
-        allow list: if isValidId(roomId) && isSignedIn() && existing().roomId == roomId;
+        allow list: if isValidId(roomId) && isSignedIn() &&
+          exists(/databases/$(database)/documents/partyRooms/$(roomId));
         allow create: if isValidId(roomId) && isValidId(messageId) && isVerified() &&
           isValidRoomComment(incoming(), messageId, roomId) &&
           incoming().userId == request.auth.uid &&
           incoming().createdAt == request.time &&
-          get(/databases/$(database)/documents/partyRooms/$(roomId)).data.status == 'active';
+          getAfter(/databases/$(database)/documents/partyRooms/$(roomId)).data.status == 'active';
         allow delete: if isValidId(roomId) && isValidId(messageId) &&
           (isAdmin() || get(/databases/$(database)/documents/partyRooms/$(roomId)).data.ownerId == request.auth.uid);
       }
 
       match /participants/{userId} {
         allow get: if isValidId(roomId) && isValidId(userId) && isSignedIn();
-        allow list: if isValidId(roomId) && isSignedIn() && existing().roomId == roomId;
+        allow list: if isValidId(roomId) && isSignedIn() &&
+          exists(/databases/$(database)/documents/partyRooms/$(roomId));
         allow create, update: if isValidId(roomId) && isValidId(userId) && isVerified() &&
           isOwner(userId) &&
           isValidParticipant(incoming(), userId, roomId) &&
           incoming().lastSeenAt == request.time &&
-          exists(/databases/$(database)/documents/partyRooms/$(roomId));
+          existsAfter(/databases/$(database)/documents/partyRooms/$(roomId));
         allow delete: if isValidId(roomId) && isValidId(userId) &&
           (isOwner(userId) || isAdmin() || get(/databases/$(database)/documents/partyRooms/$(roomId)).data.ownerId == request.auth.uid);
       }
@@ -668,9 +672,7 @@ service cloud.firestore {
 
     // 10. Private Direct Messages
     match /messages/{messageId} {
-      allow get, list: if isSignedIn() && (
-        request.auth.uid in existing().participantIds || isAdmin()
-      );
+      allow get, list: if isAdmin() || (isSignedIn() && request.auth.uid in existing().participantIds);
       allow create: if isValidId(messageId) && isVerified() &&
         isValidDirectMessage(incoming(), messageId) &&
         incoming().senderId == request.auth.uid &&
@@ -691,9 +693,7 @@ service cloud.firestore {
 
     // 11. Notifications
     match /notifications/{notificationId} {
-      allow get, list: if isSignedIn() && (
-        existing().userId == request.auth.uid || isAdmin()
-      );
+      allow get, list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
       allow create: if isValidId(notificationId) && isVerified() &&
         isValidNotification(incoming(), notificationId) &&
         (incoming().actorId == request.auth.uid || isAdmin()) &&
@@ -715,7 +715,7 @@ service cloud.firestore {
     // 12. Gift Catalog & Atomic Gift Transactions
     match /gifts/{giftId} {
       allow get: if isValidId(giftId) && isSignedIn();
-      allow list: if isSignedIn() && (existing().isActive == true || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && existing().isActive == true);
       allow create: if isValidId(giftId) && isAdmin() &&
         isValidGift(incoming(), giftId) &&
         incoming().createdAt == request.time &&
@@ -729,11 +729,10 @@ service cloud.firestore {
     }
 
     match /giftTransactions/{txId} {
-      allow get, list: if isSignedIn() && (
+      allow get, list: if isAdmin() || (isSignedIn() && (
         existing().senderId == request.auth.uid ||
-        existing().receiverId == request.auth.uid ||
-        isAdmin()
-      );
+        existing().receiverId == request.auth.uid
+      ));
       allow create: if isValidId(txId) && isVerified() &&
         isValidGiftTransaction(incoming(), txId) &&
         incoming().senderId == request.auth.uid &&
@@ -797,9 +796,7 @@ service cloud.firestore {
     }
 
     match /coinTransactions/{txId} {
-      allow get, list: if isSignedIn() && (
-        existing().userId == request.auth.uid || isAdmin()
-      );
+      allow get, list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
       allow create: if isValidId(txId) && isVerified() &&
         isValidCoinTransaction(incoming(), txId) &&
         incoming().createdAt == request.time && (
@@ -862,7 +859,7 @@ service cloud.firestore {
     // 15. Animated Room Themes
     match /themes/{themeId} {
       allow get: if isValidId(themeId) && isSignedIn();
-      allow list: if isSignedIn() && (existing().isActive == true || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && existing().isActive == true);
       allow create: if isValidId(themeId) && isAdmin() &&
         isValidTheme(incoming(), themeId) &&
         incoming().createdAt == request.time &&
@@ -877,9 +874,7 @@ service cloud.firestore {
 
     // 16. Moderation Reports
     match /reports/{reportId} {
-      allow get, list: if isSignedIn() && (
-        existing().reporterId == request.auth.uid || isAdmin()
-      );
+      allow get, list: if isAdmin() || (isSignedIn() && existing().reporterId == request.auth.uid);
       allow create: if isValidId(reportId) && isVerified() &&
         isValidReport(incoming(), reportId) &&
         incoming().reporterId == request.auth.uid &&
@@ -898,7 +893,7 @@ service cloud.firestore {
     // 17. Admin Settings & Store Catalog
     match /adminSettings/{settingId} {
       allow get: if isValidId(settingId) && isSignedIn();
-      allow list: if isSignedIn() && existing().id is string;
+      allow list: if isAdmin();
       allow create, update: if isValidId(settingId) && isAdmin() &&
         incoming().id == settingId &&
         incoming().updatedAt == request.time;

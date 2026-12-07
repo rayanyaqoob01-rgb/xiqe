@@ -8,6 +8,7 @@ import {
   query,
   serverTimestamp,
   updateDoc,
+  where,
 } from 'firebase/firestore';
 import {
   Ban,
@@ -141,11 +142,14 @@ export const PartyRoomScreen: React.FC<PartyRoomScreenProps> = ({ initialRoom, o
   // Load potential invitees when invite modal opens
   useEffect(() => {
     if (!showInviteModal) return;
-    const unsub = onSnapshot(query(collection(db, 'profiles'), limit(20)), (snap) => {
-      setInviteUsers(
-        snap.docs.map((d) => d.data() as UserProfile).filter((p) => p.uid !== profile?.uid)
-      );
-    });
+    const unsub = onSnapshot(
+      query(collection(db, 'profiles'), where('level', '>=', 1), limit(20)),
+      (snap) => {
+        setInviteUsers(
+          snap.docs.map((d) => d.data() as UserProfile).filter((p) => p.uid !== profile?.uid)
+        );
+      }
+    );
     return unsub;
   }, [showInviteModal, profile?.uid]);
 

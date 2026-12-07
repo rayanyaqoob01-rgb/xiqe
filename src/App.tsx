@@ -32,11 +32,11 @@ const MainShell: React.FC = () => {
     const q = query(
       collection(db, 'notifications'),
       where('userId', '==', firebaseUser.uid),
-      where('read', '==', false),
-      limit(20)
+      limit(50)
     );
     const unsub = onSnapshot(q, (snap) => {
-      setUnreadInboxCount(snap.size);
+      const unread = snap.docs.filter((d) => d.data().read === false).length;
+      setUnreadInboxCount(unread);
     });
     return unsub;
   }, [authReady, firebaseUser]);
