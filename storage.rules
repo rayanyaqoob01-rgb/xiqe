@@ -1,0 +1,45 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && (
+        request.auth.token.email_verified == true ||
+        request.auth.token.phone_number != null
+      );
+    }
+
+    function isValidImage() {
+      return request.resource.size < 5 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/(jpeg|png|webp)');
+    }
+
+    // User profile avatars & cover photos
+    match /users/{userId}/{assetType}/{fileName} {
+      allow read: if request.auth != null;
+      allow write: if isSignedIn() &&
+        request.auth.uid == userId &&
+        assetType in ['avatar', 'cover'] &&
+        isValidImage();
+    }
+
+    // Live & Party room cover thumbnails
+    match /rooms/{roomId}/{fileName} {
+      allow read: if request.auth != null;
+      allow write: if isSignedIn() && isValidImage();
+    }
+
+    // Admin catalog assets (gifts, frames, themes)
+    match /catalog/{category}/{fileName} {
+      allow read: if request.auth != null;
+      allow write: if isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email == 'rayanyaqoob01@gmail.com' &&
+        request.resource.size < 10 * 1024 * 1024;
+    }
+  }
+}

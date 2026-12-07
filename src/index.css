@@ -1,0 +1,103 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Outfit', system-ui, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: #0b0618;
+    color: #ffffff;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Custom XEQI LIVE Theme Animations (GPU-composited transform & opacity only) */
+@keyframes xeqi-aurora-shift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translate3d(3%, -4%, 0) scale(1.08);
+    opacity: 0.95;
+  }
+}
+
+@keyframes xeqi-float-up {
+  0% {
+    transform: translate3d(0, 24px, 0) scale(0.85);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, -140px, 0) scale(1.15);
+    opacity: 0;
+  }
+}
+
+@keyframes xeqi-gift-entrance {
+  0% {
+    transform: translate3d(0, 24px, 0) scale(0.7);
+    opacity: 0;
+  }
+  18% {
+    transform: translate3d(0, 0, 0) scale(1.04);
+    opacity: 1;
+  }
+  82% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, -16px, 0) scale(0.95);
+    opacity: 0;
+  }
+}
+
+.animate-xeqi-aurora {
+  animation: xeqi-aurora-shift 9s ease-in-out infinite;
+}
+
+.animate-xeqi-float {
+  animation: xeqi-float-up 2.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-xeqi-gift {
+  animation: xeqi-gift-entrance 3.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-xeqi-aurora,
+  .animate-xeqi-float,
+  .animate-xeqi-gift {
+    animation: none !important;
+  }
+}
+
+/* Clean custom scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(168, 85, 247, 0.28);
+  border-radius: 9999px;
+}

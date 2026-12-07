@@ -1,0 +1,472 @@
+{
+  "entities": {
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Private user account metadata, role, moderation status, and PII isolated from public profiles.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "role": { "type": "string", "enum": ["user", "moderator", "admin"] },
+        "status": { "type": "string", "enum": ["active", "suspended", "banned"] },
+        "ageVerified": { "type": "boolean" },
+        "privacySettings": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "role", "status", "ageVerified", "privacySettings", "createdAt", "updatedAt"]
+    },
+    "UserBlocked": {
+      "title": "UserBlocked",
+      "description": "Blocked user entry owned by the blocker.",
+      "type": "object",
+      "properties": {
+        "blockerId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "blockedUserId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "blockedUsername": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["blockerId", "blockedUserId", "createdAt"]
+    },
+    "Profile": {
+      "title": "Profile",
+      "description": "Public creator and viewer social profile.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "xeqiId": { "type": "string", "pattern": "^[0-9]{6,10}$", "maxLength": 12 },
+        "username": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "bio": { "type": "string", "maxLength": 240 },
+        "avatarUrl": { "type": "string", "maxLength": 512 },
+        "coverUrl": { "type": "string", "maxLength": 512 },
+        "country": { "type": "string", "maxLength": 64 },
+        "countryCode": { "type": "string", "maxLength": 8 },
+        "level": { "type": "number" },
+        "xp": { "type": "number" },
+        "vipTier": { "type": "string", "enum": ["none", "silver", "gold", "royal", "svip"] },
+        "activeFrameId": { "type": "string", "maxLength": 64 },
+        "activeEntryEffectId": { "type": "string", "maxLength": 64 },
+        "followersCount": { "type": "number" },
+        "followingCount": { "type": "number" },
+        "likesCount": { "type": "number" },
+        "isOnline": { "type": "boolean" },
+        "lastActiveAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "xeqiId", "username", "level", "xp", "vipTier", "followersCount", "followingCount", "likesCount", "isOnline", "createdAt", "updatedAt"]
+    },
+    "FollowRelation": {
+      "title": "FollowRelation",
+      "description": "Follower / following edge document.",
+      "type": "object",
+      "properties": {
+        "followerId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "targetId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "followerName": { "type": "string", "maxLength": 64 },
+        "targetName": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["followerId", "targetId", "createdAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authoritative admin registry record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 200 },
+        "grantedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "LiveRoom": {
+      "title": "LiveRoom",
+      "description": "Active or ended Agora live streaming room.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "hostId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "hostName": { "type": "string", "maxLength": 64 },
+        "hostAvatar": { "type": "string", "maxLength": 512 },
+        "hostLevel": { "type": "number" },
+        "hostVipTier": { "type": "string", "enum": ["none", "silver", "gold", "royal", "svip"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "category": { "type": "string", "maxLength": 32 },
+        "country": { "type": "string", "maxLength": 64 },
+        "countryCode": { "type": "string", "maxLength": 8 },
+        "channelName": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "themeId": { "type": "string", "maxLength": 64 },
+        "coverUrl": { "type": "string", "maxLength": 512 },
+        "status": { "type": "string", "enum": ["live", "ended"] },
+        "viewerCount": { "type": "number" },
+        "likesCount": { "type": "number" },
+        "giftTotalCoins": { "type": "number" },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "hostId", "hostName", "title", "category", "country", "countryCode", "channelName", "themeId", "status", "viewerCount", "likesCount", "giftTotalCoins", "startedAt", "updatedAt"]
+    },
+    "RoomComment": {
+      "title": "RoomComment",
+      "description": "Real-time live or party room chat comment.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "roomId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "userId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "username": { "type": "string", "maxLength": 64 },
+        "userAvatar": { "type": "string", "maxLength": 512 },
+        "userLevel": { "type": "number" },
+        "vipTier": { "type": "string", "enum": ["none", "silver", "gold", "royal", "svip"] },
+        "type": { "type": "string", "enum": ["chat", "gift", "join", "system"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "roomId", "userId", "username", "type", "text", "createdAt"]
+    },
+    "RoomParticipant": {
+      "title": "RoomParticipant",
+      "description": "Room viewer or listener presence document.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "roomId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "username": { "type": "string", "maxLength": 64 },
+        "avatarUrl": { "type": "string", "maxLength": 512 },
+        "role": { "type": "string", "enum": ["host", "owner", "speaker", "audience", "listener"] },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "lastSeenAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "roomId", "username", "role", "joinedAt", "lastSeenAt"]
+    },
+    "PartyRoom": {
+      "title": "PartyRoom",
+      "description": "Multi-seat voice party room.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "ownerId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "ownerName": { "type": "string", "maxLength": 64 },
+        "ownerAvatar": { "type": "string", "maxLength": 512 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "category": { "type": "string", "maxLength": 32 },
+        "country": { "type": "string", "maxLength": 64 },
+        "countryCode": { "type": "string", "maxLength": 8 },
+        "channelName": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "themeId": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["active", "ended"] },
+        "memberCount": { "type": "number" },
+        "maxSeats": { "type": "number" },
+        "micMode": { "type": "string", "enum": ["open", "request", "host_only"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "ownerName", "name", "category", "country", "countryCode", "channelName", "themeId", "status", "memberCount", "maxSeats", "micMode", "createdAt", "updatedAt"]
+    },
+    "PartySeat": {
+      "title": "PartySeat",
+      "description": "Individual seat inside a party room.",
+      "type": "object",
+      "properties": {
+        "seatIndex": { "type": "number" },
+        "roomId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "occupantId": { "type": "string", "maxLength": 128 },
+        "occupantName": { "type": "string", "maxLength": 64 },
+        "occupantAvatar": { "type": "string", "maxLength": 512 },
+        "isMuted": { "type": "boolean" },
+        "isLocked": { "type": "boolean" },
+        "micGranted": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["seatIndex", "roomId", "occupantId", "isMuted", "isLocked", "micGranted", "updatedAt"]
+    },
+    "DirectMessage": {
+      "title": "DirectMessage",
+      "description": "Private 1-to-1 message between two users.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "senderId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "receiverId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "participantIds": { "type": "array" },
+        "senderName": { "type": "string", "maxLength": 64 },
+        "senderAvatar": { "type": "string", "maxLength": 512 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "senderId", "receiverId", "participantIds", "senderName", "text", "read", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "User inbox notification.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "userId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "actorId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 64 },
+        "type": { "type": "string", "enum": ["system", "activity", "follow", "gift", "live_invite", "party_invite"] },
+        "title": { "type": "string", "maxLength": 100 },
+        "body": { "type": "string", "maxLength": 300 },
+        "targetRoomId": { "type": "string", "maxLength": 128 },
+        "targetRoomType": { "type": "string", "maxLength": 16 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "actorId", "type", "title", "body", "read", "createdAt"]
+    },
+    "Gift": {
+      "title": "Gift",
+      "description": "Catalog gift item managed by admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 40 },
+        "category": { "type": "string", "enum": ["Popular", "Romance", "Luxury", "Royal", "Animals", "Vehicles", "Culture", "Universe", "Premium"] },
+        "price": { "type": "number" },
+        "animationType": { "type": "string", "enum": ["normal", "fullscreen"] },
+        "iconKey": { "type": "string", "maxLength": 40 },
+        "imageUrl": { "type": "string", "maxLength": 512 },
+        "isActive": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "category", "price", "animationType", "iconKey", "isActive", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "GiftTransaction": {
+      "title": "GiftTransaction",
+      "description": "Atomic gift transaction between sender and receiver.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "senderId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 64 },
+        "receiverId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "receiverName": { "type": "string", "maxLength": 64 },
+        "roomId": { "type": "string", "maxLength": 128 },
+        "roomType": { "type": "string", "enum": ["live", "party", "profile"] },
+        "giftId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "giftName": { "type": "string", "maxLength": 40 },
+        "unitPrice": { "type": "number" },
+        "quantity": { "type": "number" },
+        "totalCoins": { "type": "number" },
+        "receiverEarnedCoins": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "senderId", "receiverId", "roomId", "roomType", "giftId", "giftName", "unitPrice", "quantity", "totalCoins", "receiverEarnedCoins", "createdAt"]
+    },
+    "CoinWallet": {
+      "title": "CoinWallet",
+      "description": "User coin and earned diamond wallet.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "coins": { "type": "number" },
+        "earnedDiamonds": { "type": "number" },
+        "totalSpent": { "type": "number" },
+        "totalPurchased": { "type": "number" },
+        "lastTxId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "coins", "earnedDiamonds", "totalSpent", "totalPurchased", "updatedAt"]
+    },
+    "CoinTransaction": {
+      "title": "CoinTransaction",
+      "description": "Ledger entry for coin movements.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "userId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["gift_sent", "gift_received", "purchase", "vip_purchase", "store_purchase", "admin_adjustment"] },
+        "amount": { "type": "number" },
+        "balanceAfter": { "type": "number" },
+        "referenceId": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "type", "amount", "balanceAfter", "referenceId", "description", "createdAt"]
+    },
+    "VipMembership": {
+      "title": "VipMembership",
+      "description": "User VIP subscription status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "tier": { "type": "string", "enum": ["none", "silver", "gold", "royal", "svip"] },
+        "planId": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["active", "expired", "cancelled"] },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "tier", "planId", "status", "updatedAt"]
+    },
+    "Theme": {
+      "title": "Theme",
+      "description": "Animated room theme for Live and Party rooms.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 48 },
+        "category": { "type": "string", "enum": ["Free", "Gradient", "Royal", "Neon", "Space", "Luxury"] },
+        "target": { "type": "string", "enum": ["live", "party", "both"] },
+        "isPremium": { "type": "boolean" },
+        "coinPrice": { "type": "number" },
+        "previewColors": { "type": "array" },
+        "animationStyle": { "type": "string", "maxLength": 32 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "category", "target", "isPremium", "coinPrice", "previewColors", "animationStyle", "isActive", "createdAt", "updatedAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "User moderation and safety report.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "reporterId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "targetUserId": { "type": "string", "maxLength": 128 },
+        "targetRoomId": { "type": "string", "maxLength": 128 },
+        "targetType": { "type": "string", "enum": ["user", "liveRoom", "partyRoom", "message"] },
+        "reason": { "type": "string", "maxLength": 80 },
+        "details": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["pending", "reviewing", "resolved", "dismissed"] },
+        "resolutionNote": { "type": "string", "maxLength": 300 },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "reporterId", "targetType", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "AdminSetting": {
+      "title": "AdminSetting",
+      "description": "Platform configuration for VIP plans, coin packages, store items, and app settings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "updatedBy", "updatedAt"]
+    },
+    "UserInventoryItem": {
+      "title": "UserInventoryItem",
+      "description": "Unlocked frame, entry effect, or premium theme owned by a user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "userId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "itemType": { "type": "string", "enum": ["frame", "entry", "theme"] },
+        "itemId": { "type": "string", "maxLength": 64 },
+        "itemName": { "type": "string", "maxLength": 64 },
+        "purchasedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "itemType", "itemId", "itemName", "purchasedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Private user account and PII document"
+    },
+    "/users/{userId}/blocked/{targetId}": {
+      "schema": { "$ref": "#/entities/UserBlocked" },
+      "description": "Blocked user entries"
+    },
+    "/profiles/{userId}": {
+      "schema": { "$ref": "#/entities/Profile" },
+      "description": "Public user social profiles"
+    },
+    "/profiles/{userId}/followers/{followerId}": {
+      "schema": { "$ref": "#/entities/FollowRelation" },
+      "description": "Followers of a user"
+    },
+    "/profiles/{userId}/following/{targetId}": {
+      "schema": { "$ref": "#/entities/FollowRelation" },
+      "description": "Users followed by a user"
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Authoritative admin user registry"
+    },
+    "/liveRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/LiveRoom" },
+      "description": "Live streaming rooms"
+    },
+    "/liveRooms/{roomId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/RoomComment" },
+      "description": "Live stream real-time chat comments"
+    },
+    "/liveRooms/{roomId}/participants/{userId}": {
+      "schema": { "$ref": "#/entities/RoomParticipant" },
+      "description": "Live stream active viewer presence"
+    },
+    "/partyRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/PartyRoom" },
+      "description": "Voice party rooms"
+    },
+    "/partyRooms/{roomId}/seats/{seatIndex}": {
+      "schema": { "$ref": "#/entities/PartySeat" },
+      "description": "Party room microphone seats"
+    },
+    "/partyRooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/RoomComment" },
+      "description": "Party room chat messages"
+    },
+    "/partyRooms/{roomId}/participants/{userId}": {
+      "schema": { "$ref": "#/entities/RoomParticipant" },
+      "description": "Party room active participants"
+    },
+    "/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DirectMessage" },
+      "description": "Private 1-to-1 direct messages"
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "User inbox notifications"
+    },
+    "/gifts/{giftId}": {
+      "schema": { "$ref": "#/entities/Gift" },
+      "description": "Gift catalog managed by admins"
+    },
+    "/giftTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/GiftTransaction" },
+      "description": "Atomic gift transfer ledger"
+    },
+    "/coinWallets/{userId}": {
+      "schema": { "$ref": "#/entities/CoinWallet" },
+      "description": "User coin and earned diamond balances"
+    },
+    "/coinTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/CoinTransaction" },
+      "description": "User coin transaction history"
+    },
+    "/vipMemberships/{userId}": {
+      "schema": { "$ref": "#/entities/VipMembership" },
+      "description": "User VIP membership records"
+    },
+    "/themes/{themeId}": {
+      "schema": { "$ref": "#/entities/Theme" },
+      "description": "Animated room themes"
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Moderation and safety reports"
+    },
+    "/adminSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/AdminSetting" },
+      "description": "Admin-managed platform settings, store items, coin packages, VIP plans"
+    },
+    "/userInventory/{userId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/UserInventoryItem" },
+      "description": "User owned frames, entry effects, and premium themes"
+    }
+  }
+}

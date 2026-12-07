@@ -1,0 +1,6 @@
+{
+  "name": "XEQI LIVE",
+  "description": "XEQI LIVE is a real-time social live streaming, voice party room, gifting, and community platform.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
