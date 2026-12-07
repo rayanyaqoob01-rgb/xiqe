@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   applySecurityHeaders,
+  parseJsonBody,
   verifyBearerUser,
   type VercelLikeRequest,
   type VercelLikeResponse,
@@ -14,37 +15,49 @@ const checkoutSchema = z.object({
 });
 
 export default async function handler(req: VercelLikeRequest, res: VercelLikeResponse) {
-  applySecurityHeaders(res);
+  applySecurityHeaders(res, req);
+  if (req.method === 'OPTIONS') {
+    res.status(204);
+    if (typeof res.end === 'function') res.end();
+    else res.json({});
+    return;
+  }
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'METHOD_NOT_ALLOWED' });
     return;
   }
 
-  const user = await verifyBearerUser(req, res);
-  if (!user) return;
-
-  const stripeSecret = process.env.STRIPE_SECRET_KEY?.trim();
-  if (!stripeSecret) {
-    res.status(503).json({
-      error: 'PAYMENT_NOT_CONFIGURED',
-      message:
-        'Merchant payment credentials (STRIPE_SECRET_KEY) are not configured yet. Coin purchases require live Stripe merchant configuration.',
-    });
-    return;
-  }
-
-  const parsed = checkoutSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Invalid coin package payload.' });
-    return;
-  }
-
-  const { packageId, coins, priceUsdCents, label } = parsed.data;
-  const rawHost = req.headers.host;
-  const hostHeader = Array.isArray(rawHost) ? rawHost[0] : rawHost;
-  const appUrl = process.env.APP_URL || (hostHeader ? `https://${hostHeader}` : 'https://xeqi.vercel.app');
-
   try {
+    const user = await verifyBearerUser(req, res);
+    if (!user) return;
+
+    const stripeSecret = process.env.STRIPE_SECRET_KEY?.trim();
+    if (!stripeSecret) {
+      res.status(503).json({
+        error: 'PAYMENT_NOT_CONFIGURED',
+        message:
+          'Merchant payment credentials (STRIPE_SECRET_KEY) are not configured yet. Coin purchases require live Stripe merchant configuration.',
+      });
+      return;
+    }
+
+    const bodyResult = parseJsonBody(req.body);
+    if (!bodyResult.ok) {
+      res.status(400).json({ error: 'INVALID_JSON', message: bodyResult.error });
+      return;
+    }
+
+    const parsed = checkoutSchema.safeParse(bodyResult.data);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Invalid coin package payload.' });
+      return;
+    }
+
+    const { packageId, coins, priceUsdCents, label } = parsed.data;
+    const rawHost = req.headers.host;
+    const hostHeader = Array.isArray(rawHost) ? rawHost[0] : rawHost;
+    const appUrl = process.env.APP_URL || (hostHeader ? `https://${hostHeader}` : 'https://xeqi.vercel.app');
+
     const formBody = new URLSearchParams({
       mode: 'payment',
       'line_items[0][price_data][currency]': 'usd',

@@ -18,6 +18,7 @@ import {
   Share2,
   SwitchCamera,
   UserPlus,
+  Volume2,
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -63,6 +64,7 @@ export const LiveRoomScreen: React.FC<LiveRoomScreenProps> = ({ initialRoom, onE
   const [activeGiftBanner, setActiveGiftBanner] = useState<ActiveGiftBanner | null>(null);
   const [floatingHearts, setFloatingHearts] = useState<number[]>([]);
   const [shareCopied, setShareCopied] = useState(false);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
 
   const localVideoRef = useRef<HTMLDivElement | null>(null);
   const remoteVideoRef = useRef<HTMLDivElement | null>(null);
@@ -115,7 +117,7 @@ export const LiveRoomScreen: React.FC<LiveRoomScreenProps> = ({ initialRoom, onE
     (async () => {
       try {
         setAgoraStatus('connecting');
-        await agoraController.joinLiveChannel({
+        const joinResult = await agoraController.joinLiveChannel({
           roomId: initialRoom.id,
           channelName: initialRoom.channelName,
           role: isHost ? 'publisher' : 'subscriber',
@@ -127,11 +129,22 @@ export const LiveRoomScreen: React.FC<LiveRoomScreenProps> = ({ initialRoom, onE
             onConnectionStateChanged: (state) => {
               if (active && state === 'CONNECTED') setAgoraStatus('connected');
             },
+            onAutoplayBlocked: () => {
+              if (active) setAutoplayBlocked(true);
+            },
+            onError: (msg) => {
+              if (active) {
+                setAgoraStatus('error');
+                setAgoraNote(msg);
+              }
+            },
           },
         });
         if (active) {
           setAgoraStatus('connected');
-          if (isHost && localVideoRef.current) {
+          if (isHost && joinResult.audioOnly) {
+            setCamOff(true);
+          } else if (isHost && localVideoRef.current) {
             agoraController.playLocalVideo(localVideoRef.current);
           }
         }
@@ -253,6 +266,22 @@ export const LiveRoomScreen: React.FC<LiveRoomScreenProps> = ({ initialRoom, onE
                 {agoraNote}
               </div>
             )}
+          </div>
+        )}
+
+        {autoplayBlocked && (
+          <div className="relative z-20 flex justify-center px-4 pb-2">
+            <button
+              type="button"
+              onClick={() => {
+                agoraController.resumeAudio();
+                setAutoplayBlocked(false);
+              }}
+              className="px-4 py-2 rounded-full bg-gradient-to-r from-purple-600 to-pink-500 text-xs font-semibold text-white shadow-lg inline-flex items-center gap-1.5"
+            >
+              <Volume2 className="w-4 h-4" />
+              Tap to Enable Audio
+            </button>
           </div>
         )}
 

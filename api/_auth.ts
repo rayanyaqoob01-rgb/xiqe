@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { cert, getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 
 export interface VercelLikeRequest {
@@ -13,6 +13,7 @@ export interface VercelLikeResponse {
   status: (code: number) => VercelLikeResponse;
   json: (body: unknown) => void;
   setHeader: (name: string, value: string) => void;
+  end?: () => void;
 }
 
 export interface VerifiedAuthUser {
@@ -24,12 +25,12 @@ export interface VerifiedAuthUser {
 
 export function getFirebaseProjectId(): string {
   const envId = process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID;
-  if (envId) return envId;
+  if (envId) return envId.trim();
   const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
   if (fs.existsSync(configPath)) {
     try {
       const parsed = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-      if (typeof parsed.projectId === 'string') return parsed.projectId;
+      if (typeof parsed.projectId === 'string') return parsed.projectId.trim();
     } catch {
       // Ignore parse failure
     }
@@ -39,13 +40,52 @@ export function getFirebaseProjectId(): string {
 
 export function ensureAdminApp(): boolean {
   const projectId = getFirebaseProjectId();
-  if (!projectId || projectId === 'remixed-project-id') return false;
-  if (!getApps().length) {
-    initializeApp({ projectId });
-  } else {
+  if (getApps().length) {
     getApp();
+    return true;
   }
+
+  const serviceAccountRaw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
+  if (serviceAccountRaw) {
+    try {
+      const parsed = JSON.parse(serviceAccountRaw);
+      initializeApp({
+        credential: cert(parsed),
+        ...(projectId ? { projectId } : {}),
+      });
+      return true;
+    } catch (err) {
+      console.error('Failed to initialize Firebase Admin from FIREBASE_SERVICE_ACCOUNT_JSON:', err);
+    }
+  }
+
+  if (!projectId || projectId === 'remixed-project-id') return false;
+  initializeApp({ projectId });
   return true;
+}
+
+export function parseJsonBody(body: unknown): { ok: true; data: unknown } | { ok: false; error: string } {
+  if (body === undefined || body === null) {
+    return { ok: true, data: {} };
+  }
+  if (typeof body === 'string') {
+    if (!body.trim()) return { ok: true, data: {} };
+    try {
+      return { ok: true, data: JSON.parse(body) };
+    } catch {
+      return { ok: false, error: 'Malformed JSON request body.' };
+    }
+  }
+  if (Buffer.isBuffer(body)) {
+    const raw = body.toString('utf-8').trim();
+    if (!raw) return { ok: true, data: {} };
+    try {
+      return { ok: true, data: JSON.parse(raw) };
+    } catch {
+      return { ok: false, error: 'Malformed JSON request body.' };
+    }
+  }
+  return { ok: true, data: body };
 }
 
 export async function verifyBearerUser(
@@ -87,7 +127,17 @@ export async function verifyBearerUser(
   }
 }
 
-export function applySecurityHeaders(res: VercelLikeResponse) {
+export function applySecurityHeaders(res: VercelLikeResponse, req?: VercelLikeRequest) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+
+  const rawOrigin = req?.headers?.origin;
+  const origin = Array.isArray(rawOrigin) ? rawOrigin[0] : rawOrigin;
+  if (origin && (origin === 'https://xeqi.vercel.app' || origin.endsWith('.vercel.app') || origin.startsWith('http://localhost:'))) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+  }
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
 }

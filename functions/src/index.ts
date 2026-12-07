@@ -44,14 +44,14 @@ export const generateAgoraToken = onCall(
       throw new HttpsError('invalid-argument', parsed.error.message);
     }
 
-    const appId = process.env.AGORA_APP_ID;
-    const appCert = process.env.AGORA_APP_CERTIFICATE;
+    const appId = process.env.AGORA_APP_ID?.trim();
+    const appCert = process.env.AGORA_APP_CERTIFICATE?.trim();
     if (!appId || !appCert) {
       throw new HttpsError('failed-precondition', 'Agora credentials are not configured.');
     }
 
     const expireSeconds = 3600;
-    const privilegeExpiredTs = Math.floor(Date.now() / 1000) + expireSeconds;
+    const expiresAt = Math.floor(Date.now() / 1000) + expireSeconds;
     const rtcRole = parsed.data.role === 'publisher' ? RtcRole.PUBLISHER : RtcRole.SUBSCRIBER;
     const token = RtcTokenBuilder.buildTokenWithUserAccount(
       appId,
@@ -60,10 +60,14 @@ export const generateAgoraToken = onCall(
       auth.uid,
       rtcRole,
       expireSeconds,
-      privilegeExpiredTs
+      expireSeconds
     );
 
-    return { token, appId, channelName: parsed.data.channelName, expiresAt: privilegeExpiredTs };
+    if (!token || !token.startsWith('007')) {
+      throw new HttpsError('internal', 'Failed to generate valid Agora token.');
+    }
+
+    return { token, appId, channelName: parsed.data.channelName, expiresAt };
   }
 );
 

@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { DEFAULT_COIN_PACKAGES, DEFAULT_STORE_COSMETICS, DEFAULT_VIP_PLANS } from '../lib/catalogDefaults';
+import { getApiUrl, parseApiJson } from '../lib/api';
 import { db, getAuthIdToken } from '../lib/firebase';
 import { generateId, initializeAdminCatalog } from '../lib/firestoreService';
 import type {
@@ -92,12 +93,15 @@ export const AdminPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     (async () => {
       try {
         const token = await getAuthIdToken();
-        const res = await fetch('/api/admin/verify', {
+        const res = await fetch(getApiUrl('/api/admin/verify'), {
           method: 'POST',
           headers: { Authorization: `Bearer ${token}` },
         });
-        const data = await res.json();
-        setServerVerified(Boolean(res.ok && (data.isBootstrappedAdmin || isAdmin)));
+        const data = await parseApiJson<{ isBootstrappedAdmin?: boolean }>(
+          res,
+          'Admin verification endpoint'
+        );
+        setServerVerified(Boolean(data.isBootstrappedAdmin || isAdmin));
       } catch {
         setServerVerified(false);
       }

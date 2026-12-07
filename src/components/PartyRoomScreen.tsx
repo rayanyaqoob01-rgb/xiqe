@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   collection,
   doc,
@@ -22,6 +22,7 @@ import {
   Unlock,
   UserPlus,
   Users,
+  Volume2,
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -66,6 +67,10 @@ export const PartyRoomScreen: React.FC<PartyRoomScreenProps> = ({ initialRoom, o
   const [inviteUsers, setInviteUsers] = useState<UserProfile[]>([]);
   const [invitedIds, setInvitedIds] = useState<string[]>([]);
   const [activeGiftBanner, setActiveGiftBanner] = useState<ActiveGiftBanner | null>(null);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+
+  const audioConnectedRef = useRef(false);
+  const lastSyncedSpeakRef = useRef<boolean | null>(null);
 
   const isOwner = profile?.uid === room.ownerId;
   const blockedSet = new Set(blockedUsers.map((b) => b.blockedUserId));
@@ -108,12 +113,14 @@ export const PartyRoomScreen: React.FC<PartyRoomScreenProps> = ({ initialRoom, o
   useEffect(() => {
     if (!profile) return;
     let active = true;
+    audioConnectedRef.current = false;
+    lastSyncedSpeakRef.current = null;
     void joinPartyRoomRecord(initialRoom.id, profile, isOwner);
 
     (async () => {
       try {
         setAudioStatus('connecting');
-        await agoraController.joinPartyChannel({
+        const result = await agoraController.joinPartyChannel({
           roomId: initialRoom.id,
           channelName: initialRoom.channelName,
           canPublish: isOwner,
@@ -121,9 +128,22 @@ export const PartyRoomScreen: React.FC<PartyRoomScreenProps> = ({ initialRoom, o
             onConnectionStateChanged: (st) => {
               if (active && st === 'CONNECTED') setAudioStatus('connected');
             },
+            onAutoplayBlocked: () => {
+              if (active) setAutoplayBlocked(true);
+            },
+            onError: (msg) => {
+              if (active) {
+                setAudioStatus('notice');
+                setAudioNotice(msg);
+              }
+            },
           },
         });
-        if (active) setAudioStatus('connected');
+        if (active && result.connected) {
+          audioConnectedRef.current = true;
+          lastSyncedSpeakRef.current = isOwner;
+          setAudioStatus('connected');
+        }
       } catch (err) {
         if (!active) return;
         const msg = err instanceof Error ? err.message : 'Unable to connect party voice audio.';
@@ -134,10 +154,26 @@ export const PartyRoomScreen: React.FC<PartyRoomScreenProps> = ({ initialRoom, o
 
     return () => {
       active = false;
+      audioConnectedRef.current = false;
+      lastSyncedSpeakRef.current = null;
       void agoraController.leaveActiveChannel();
       void leavePartyRoomRecord(initialRoom.id, profile.uid, isOwner);
     };
   }, [initialRoom.id, initialRoom.channelName, isOwner, profile]);
+
+  // Keep Agora publish/audience role strictly synced when seat/micGranted changes remotely (e.g. kicked by host)
+  useEffect(() => {
+    if (!audioConnectedRef.current) return;
+    if (lastSyncedSpeakRef.current === canSpeak) return;
+    lastSyncedSpeakRef.current = canSpeak;
+    void agoraController.setPartyMicRole(canSpeak).catch((err) => {
+      setAudioStatus('notice');
+      setAudioNotice(err instanceof Error ? err.message : 'Unable to update microphone permission.');
+    });
+    if (!canSpeak) {
+      setMicMuted(false);
+    }
+  }, [canSpeak]);
 
   // Load potential invitees when invite modal opens
   useEffect(() => {
@@ -174,12 +210,28 @@ export const PartyRoomScreen: React.FC<PartyRoomScreenProps> = ({ initialRoom, o
         micGranted: false,
         updatedAt: serverTimestamp(),
       });
-      await agoraController.setPartyMicRole(false);
+      if (!isOwner && audioConnectedRef.current) {
+        lastSyncedSpeakRef.current = false;
+        await agoraController.setPartyMicRole(false);
+      }
       return;
     }
 
-    // Empty unlocked seat -> take seat if open mode
+    // Empty unlocked seat -> take seat if open mode (vacate any prior seat first)
     if (!seat.occupantId && !seat.isLocked && (isOwner || room.micMode === 'open')) {
+      if (mySeat && mySeat.seatIndex !== seat.seatIndex) {
+        if (isOwner && mySeat.seatIndex === 0) {
+          return;
+        }
+        await updateDoc(doc(db, 'partyRooms', room.id, 'seats', String(mySeat.seatIndex)), {
+          occupantId: '',
+          occupantName: '',
+          occupantAvatar: '',
+          isMuted: false,
+          micGranted: false,
+          updatedAt: serverTimestamp(),
+        });
+      }
       await updateDoc(seatRef, {
         occupantId: profile.uid,
         occupantName: profile.username,
@@ -188,7 +240,24 @@ export const PartyRoomScreen: React.FC<PartyRoomScreenProps> = ({ initialRoom, o
         micGranted: true,
         updatedAt: serverTimestamp(),
       });
-      await agoraController.setPartyMicRole(true);
+      if (audioConnectedRef.current) {
+        try {
+          lastSyncedSpeakRef.current = true;
+          await agoraController.setPartyMicRole(true);
+        } catch (err) {
+          lastSyncedSpeakRef.current = false;
+          setAudioStatus('notice');
+          setAudioNotice(err instanceof Error ? err.message : 'Microphone access failed.');
+          await updateDoc(seatRef, {
+            occupantId: '',
+            occupantName: '',
+            occupantAvatar: '',
+            isMuted: false,
+            micGranted: false,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
       return;
     }
 
@@ -295,10 +364,25 @@ export const PartyRoomScreen: React.FC<PartyRoomScreenProps> = ({ initialRoom, o
           </div>
         </div>
 
-        {/* Audio Status Banner if Agora needs env config */}
+        {/* Audio Status Banner if Agora needs env config or autoplay blocked */}
         {audioStatus === 'notice' && (
           <div className="relative z-10 mx-4 mt-3 rounded-xl bg-black/60 border border-amber-400/35 px-3.5 py-2 text-xs text-amber-200">
             {audioNotice}
+          </div>
+        )}
+        {autoplayBlocked && (
+          <div className="relative z-10 flex justify-center mx-4 mt-3">
+            <button
+              type="button"
+              onClick={() => {
+                agoraController.resumeAudio();
+                setAutoplayBlocked(false);
+              }}
+              className="px-4 py-2 rounded-full bg-gradient-to-r from-purple-600 to-pink-500 text-xs font-semibold text-white shadow-lg inline-flex items-center gap-1.5"
+            >
+              <Volume2 className="w-4 h-4" />
+              Tap to Enable Audio
+            </button>
           </div>
         )}
 

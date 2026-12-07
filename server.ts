@@ -4,7 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
-import { getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { cert, getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import agoraTokenPkg from 'agora-token';
 import { z } from 'zod';
@@ -13,25 +13,49 @@ const { RtcTokenBuilder, RtcRole } = agoraTokenPkg;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const HEX_32_RE = /^[0-9a-fA-F]{32}$/;
 
-// Load firebase-applet-config.json safely
+// Load firebase-applet-config.json or env safely
 function loadFirebaseProjectId(): string {
+  const envId = process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID;
+  if (envId && envId.trim()) return envId.trim();
   const configPath = path.resolve(__dirname, 'firebase-applet-config.json');
   if (!fs.existsSync(configPath)) {
-    return process.env.FIREBASE_PROJECT_ID || '';
+    return '';
   }
-  const raw = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-  return typeof raw.projectId === 'string' ? raw.projectId : '';
+  try {
+    const raw = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+    return typeof raw.projectId === 'string' ? raw.projectId.trim() : '';
+  } catch {
+    return '';
+  }
 }
 
 const projectId = loadFirebaseProjectId();
-if (projectId && projectId !== 'remixed-project-id') {
-  if (!getApps().length) {
-    initializeApp({ projectId });
-  } else {
+function initializeFirebaseAdminOnce() {
+  if (getApps().length) {
     getApp();
+    return;
+  }
+  const serviceAccountRaw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
+  if (serviceAccountRaw) {
+    try {
+      const parsed = JSON.parse(serviceAccountRaw);
+      initializeApp({
+        credential: cert(parsed),
+        ...(projectId ? { projectId } : {}),
+      });
+      return;
+    } catch (err) {
+      console.error('Failed to parse FIREBASE_SERVICE_ACCOUNT_JSON:', err);
+    }
+  }
+  if (projectId && projectId !== 'remixed-project-id') {
+    initializeApp({ projectId });
   }
 }
+
+initializeFirebaseAdminOnce();
 
 interface AuthedRequest extends Request {
   authUser?: {
@@ -54,6 +78,27 @@ function checkRateLimit(key: string, maxRequests: number, windowMs: number): boo
   timestamps.push(now);
   rateBuckets.set(key, timestamps);
   return true;
+}
+
+function isAllowedOrigin(origin: string | undefined): boolean {
+  if (!origin) return false;
+  const configured = (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const appUrl = process.env.APP_URL?.trim();
+  const explicit = new Set<string>([
+    'https://xeqi.vercel.app',
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+    'http://localhost:5173',
+    ...(appUrl ? [appUrl] : []),
+    ...configured,
+  ]);
+  if (explicit.has(origin)) return true;
+  if (/^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin)) return true;
+  if (/^https:\/\/[a-z0-9-]+\.run\.app$/i.test(origin)) return true;
+  return false;
 }
 
 async function requireFirebaseAuth(req: AuthedRequest, res: Response, next: NextFunction) {
@@ -114,23 +159,50 @@ const verifyReceiptSchema = z.object({
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '64kb' }));
 
-  // Security headers
-  app.use((_req, res, next) => {
+  // Security headers + CORS for Vercel <-> Railway cross-origin API calls
+  app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+
+    const origin = req.headers.origin;
+    if (origin && isAllowedOrigin(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      res.setHeader('Access-Control-Max-Age', '86400');
+    }
+
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
     next();
+  });
+
+  app.use(express.json({ limit: '64kb' }));
+
+  // Handle malformed JSON request bodies cleanly as JSON (never HTML)
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (err instanceof SyntaxError && 'body' in err) {
+      res.status(400).json({
+        error: 'INVALID_JSON',
+        message: 'Malformed JSON request body.',
+      });
+      return;
+    }
+    next(err);
   });
 
   // Public runtime capabilities status (never exposes secrets)
   app.get('/api/health', (_req, res) => {
-    const agoraAppId = process.env.AGORA_APP_ID || '';
-    const agoraCert = process.env.AGORA_APP_CERTIFICATE || '';
-    const stripeKey = process.env.STRIPE_SECRET_KEY || '';
+    const agoraAppId = process.env.AGORA_APP_ID?.trim() || '';
+    const agoraCert = process.env.AGORA_APP_CERTIFICATE?.trim() || '';
+    const stripeKey = process.env.STRIPE_SECRET_KEY?.trim() || '';
     res.json({
       status: 'ok',
-      agoraConfigured: Boolean(agoraAppId && agoraCert),
+      agoraConfigured: Boolean(HEX_32_RE.test(agoraAppId) && HEX_32_RE.test(agoraCert)),
       agoraAppIdPresent: Boolean(agoraAppId),
       paymentConfigured: Boolean(stripeKey),
       firebaseProjectConfigured: Boolean(projectId && projectId !== 'remixed-project-id'),
@@ -140,79 +212,104 @@ async function startServer() {
 
   // Secure server-side Agora RTC token generation
   app.post('/api/agora/token', requireFirebaseAuth, (req: AuthedRequest, res) => {
-    const user = req.authUser!;
-    if (!user.emailVerified && !user.phoneNumber) {
-      res.status(403).json({
-        error: 'VERIFICATION_REQUIRED',
-        message: 'Please verify your email or phone number before joining or hosting live channels.',
+    try {
+      const user = req.authUser!;
+      if (!user.emailVerified && !user.phoneNumber) {
+        res.status(403).json({
+          error: 'VERIFICATION_REQUIRED',
+          message: 'Please verify your email or phone number before joining or hosting live channels.',
+        });
+        return;
+      }
+
+      if (!checkRateLimit(`agora:${user.uid}`, 30, 60_000)) {
+        res.status(429).json({
+          error: 'RATE_LIMITED',
+          message: 'Too many token requests. Please wait a moment and try again.',
+        });
+        return;
+      }
+
+      const parsed = agoraTokenSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: 'VALIDATION_ERROR',
+          message: parsed.error.issues[0]?.message || 'Invalid Agora token request.',
+        });
+        return;
+      }
+
+      const appId = process.env.AGORA_APP_ID?.trim();
+      const appCertificate = process.env.AGORA_APP_CERTIFICATE?.trim();
+      if (!appId || !appCertificate) {
+        res.status(503).json({
+          error: 'AGORA_NOT_CONFIGURED',
+          message:
+            'Agora server credentials (AGORA_APP_ID and AGORA_APP_CERTIFICATE) are not configured in environment secrets yet.',
+        });
+        return;
+      }
+
+      if (!HEX_32_RE.test(appId) || !HEX_32_RE.test(appCertificate)) {
+        res.status(503).json({
+          error: 'AGORA_INVALID_CONFIG',
+          message:
+            'Agora server credentials (AGORA_APP_ID or AGORA_APP_CERTIFICATE) are malformed. Expected 32-character hex strings.',
+        });
+        return;
+      }
+
+      const { channelName, role, agoraUid } = parsed.data;
+      const expirationInSeconds = 3600;
+      const expiresAt = Math.floor(Date.now() / 1000) + expirationInSeconds;
+      const rtcRole = role === 'publisher' ? RtcRole.PUBLISHER : RtcRole.SUBSCRIBER;
+      const uidOrAccount = agoraUid ?? 0;
+
+      // RtcTokenBuilder2 expects tokenExpire and privilegeExpire as relative seconds from now
+      const token =
+        uidOrAccount > 0
+          ? RtcTokenBuilder.buildTokenWithUid(
+              appId,
+              appCertificate,
+              channelName,
+              uidOrAccount,
+              rtcRole,
+              expirationInSeconds,
+              expirationInSeconds
+            )
+          : RtcTokenBuilder.buildTokenWithUserAccount(
+              appId,
+              appCertificate,
+              channelName,
+              user.uid,
+              rtcRole,
+              expirationInSeconds,
+              expirationInSeconds
+            );
+
+      if (!token || !token.startsWith('007')) {
+        res.status(500).json({
+          error: 'AGORA_TOKEN_GENERATION_FAILED',
+          message: 'Failed to generate a valid Agora RTC token.',
+        });
+        return;
+      }
+
+      res.json({
+        token,
+        appId,
+        channelName,
+        uid: uidOrAccount > 0 ? uidOrAccount : user.uid,
+        role,
+        expiresAt,
       });
-      return;
-    }
-
-    if (!checkRateLimit(`agora:${user.uid}`, 30, 60_000)) {
-      res.status(429).json({
-        error: 'RATE_LIMITED',
-        message: 'Too many token requests. Please wait a moment and try again.',
+    } catch (error) {
+      console.error('Agora token route error:', error);
+      res.status(500).json({
+        error: 'AGORA_TOKEN_ENDPOINT_ERROR',
+        message: error instanceof Error ? error.message : 'Unexpected error while generating Agora token.',
       });
-      return;
     }
-
-    const parsed = agoraTokenSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({
-        error: 'VALIDATION_ERROR',
-        message: parsed.error.issues[0]?.message || 'Invalid Agora token request.',
-      });
-      return;
-    }
-
-    const appId = process.env.AGORA_APP_ID?.trim();
-    const appCertificate = process.env.AGORA_APP_CERTIFICATE?.trim();
-    if (!appId || !appCertificate) {
-      res.status(503).json({
-        error: 'AGORA_NOT_CONFIGURED',
-        message:
-          'Agora server credentials (AGORA_APP_ID and AGORA_APP_CERTIFICATE) are not configured in environment secrets yet.',
-      });
-      return;
-    }
-
-    const { channelName, role, agoraUid } = parsed.data;
-    const expirationInSeconds = 3600;
-    const currentTimestamp = Math.floor(Date.now() / 1000);
-    const privilegeExpiredTs = currentTimestamp + expirationInSeconds;
-    const rtcRole = role === 'publisher' ? RtcRole.PUBLISHER : RtcRole.SUBSCRIBER;
-
-    const uidOrAccount = agoraUid ?? 0;
-    const token =
-      uidOrAccount > 0
-        ? RtcTokenBuilder.buildTokenWithUid(
-            appId,
-            appCertificate,
-            channelName,
-            uidOrAccount,
-            rtcRole,
-            expirationInSeconds,
-            privilegeExpiredTs
-          )
-        : RtcTokenBuilder.buildTokenWithUserAccount(
-            appId,
-            appCertificate,
-            channelName,
-            user.uid,
-            rtcRole,
-            expirationInSeconds,
-            privilegeExpiredTs
-          );
-
-    res.json({
-      token,
-      appId,
-      channelName,
-      uid: uidOrAccount > 0 ? uidOrAccount : user.uid,
-      role,
-      expiresAt: privilegeExpiredTs,
-    });
   });
 
   // Payment Checkout Creation (Stripe REST API — never simulates fake purchases)
@@ -355,7 +452,15 @@ async function startServer() {
     });
   });
 
-  // Vite dev middleware or production static serving
+  // Ensure unknown /api/* paths always return structured JSON 404 (never HTML)
+  app.use('/api', (_req, res) => {
+    res.status(404).json({
+      error: 'NOT_FOUND',
+      message: 'API endpoint not found.',
+    });
+  });
+
+  // Vite dev middleware or production static/API-only serving
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
     const vite = await createViteServer({
@@ -365,11 +470,35 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
-    });
+    const indexHtmlPath = path.join(distDir, 'index.html');
+    if (fs.existsSync(indexHtmlPath)) {
+      app.use(express.static(distDir));
+      app.get('*', (_req, res) => {
+        res.sendFile(indexHtmlPath);
+      });
+    } else {
+      app.get('/', (_req, res) => {
+        res.json({
+          status: 'ok',
+          service: 'xeqi-live-api',
+          health: '/api/health',
+        });
+      });
+      app.use((_req, res) => {
+        res.status(404).json({ error: 'NOT_FOUND', message: 'Route not found.' });
+      });
+    }
   }
+
+  // Global Express JSON error handler (prevents default Express HTML 500 responses)
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    console.error('Unhandled Express error:', err);
+    if (res.headersSent) return;
+    res.status(500).json({
+      error: 'INTERNAL_SERVER_ERROR',
+      message: err instanceof Error ? err.message : 'Unexpected server error.',
+    });
+  });
 
   const port = Number(process.env.PORT) || 3000;
   app.listen(port, '0.0.0.0', () => {

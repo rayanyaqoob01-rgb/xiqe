@@ -14,6 +14,7 @@ import { StoreView } from './components/StoreView';
 import { XeqiLogo } from './components/XeqiLogo';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { agoraController } from './lib/agoraService';
+import { getApiUrl, parseApiJson } from './lib/api';
 import { db, getAuthIdToken } from './lib/firebase';
 import type { LiveRoom, NavTab, PartyRoom } from './types/xeqi';
 
@@ -52,19 +53,22 @@ const MainShell: React.FC = () => {
       (async () => {
         try {
           const token = await getAuthIdToken();
-          const res = await fetch('/api/payments/verify', {
+          const res = await fetch(getApiUrl('/api/payments/verify'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
             body: JSON.stringify({ sessionId }),
           });
-          const data = await res.json();
-          if (res.ok && data.verified) {
+          const data = await parseApiJson<{ verified?: boolean; coins?: number; message?: string }>(
+            res,
+            'Payment verification endpoint'
+          );
+          if (data.verified) {
             setPaymentBanner(`Payment verified for ${Number(data.coins || 0).toLocaleString()} coins.`);
           } else {
             setPaymentBanner(data.message || 'Payment verification pending.');
           }
-        } catch {
-          setPaymentBanner('Could not verify payment session.');
+        } catch (err) {
+          setPaymentBanner(err instanceof Error ? err.message : 'Could not verify payment session.');
         } finally {
           window.history.replaceState({}, '', window.location.pathname);
         }

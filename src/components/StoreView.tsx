@@ -19,6 +19,7 @@ import {
   DEFAULT_THEMES,
   DEFAULT_VIP_PLANS,
 } from '../lib/catalogDefaults';
+import { getApiUrl, parseApiJson } from '../lib/api';
 import { db, getAuthIdToken, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   purchaseCosmeticAtomic,
@@ -112,7 +113,7 @@ export const StoreView: React.FC = () => {
     setFeedback(null);
     try {
       const idToken = await getAuthIdToken();
-      const res = await fetch('/api/payments/create-checkout', {
+      const res = await fetch(getApiUrl('/api/payments/create-checkout'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -125,11 +126,10 @@ export const StoreView: React.FC = () => {
           label: `${selectedPack.coins} Coins`,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setFeedback({ type: 'error', text: data.message || 'Payment provider is not configured.' });
-        return;
-      }
+      const data = await parseApiJson<{ checkoutUrl?: string; message?: string }>(
+        res,
+        'Checkout endpoint'
+      );
       if (data.checkoutUrl) {
         window.location.assign(data.checkoutUrl);
       }
