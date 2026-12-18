@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ConfirmationResult,
   createUserWithEmailAndPassword,
@@ -20,15 +20,18 @@ import {
 } from 'firebase/auth';
 import { collection, deleteDoc, doc, limit, onSnapshot, query, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { ensureUserDocuments, updateProfileInfo } from '../lib/firestoreService';
+import { ensureUserDocuments, recordLoginHistory, updateProfileInfo } from '../lib/firestoreService';
 import type {
   BlockedUser,
   CoinWallet,
+  PointWallet,
   UserInventoryItem,
   UserPrivate,
   UserProfile,
   VipMembership,
 } from '../types/xeqi';
+
+export const EXCLUSIVE_SUPER_ADMIN_EMAIL = 'rayanyaqoob01@gmail.com';
 
 interface AuthContextValue {
   firebaseUser: User | null;
@@ -38,6 +41,7 @@ interface AuthContextValue {
   userPrivate: UserPrivate | null;
   profile: UserProfile | null;
   wallet: CoinWallet | null;
+  pointWallet: PointWallet | null;
   vip: VipMembership | null;
   blockedUsers: BlockedUser[];
   followingIds: string[];
@@ -61,19 +65,18 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-const BOOTSTRAPPED_ADMIN_EMAIL = 'rayanyaqoob01@gmail.com';
-
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [userPrivate, setUserPrivate] = useState<UserPrivate | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [wallet, setWallet] = useState<CoinWallet | null>(null);
+  const [pointWallet, setPointWallet] = useState<PointWallet | null>(null);
   const [vip, setVip] = useState<VipMembership | null>(null);
   const [blockedUsers, setBlockedUsers] = useState<BlockedUser[]>([]);
   const [followingIds, setFollowingIds] = useState<string[]>([]);
   const [inventory, setInventory] = useState<UserInventoryItem[]>([]);
-  const [hasAdminDoc, setHasAdminDoc] = useState(false);
+  const loggedSessionUidRef = useRef<string | null>(null);
 
   useEffect(() => {
     void getRedirectResult(auth)
@@ -92,18 +95,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (user) {
         try {
           await ensureUserDocuments(user);
+          if (loggedSessionUidRef.current !== user.uid) {
+            loggedSessionUidRef.current = user.uid;
+            void recordLoginHistory(user);
+          }
         } catch (err) {
           console.error('Failed to initialize user documents:', err);
         }
       } else {
+        loggedSessionUidRef.current = null;
         setUserPrivate(null);
         setProfile(null);
         setWallet(null);
+        setPointWallet(null);
         setVip(null);
         setBlockedUsers([]);
         setFollowingIds([]);
         setInventory([]);
-        setHasAdminDoc(false);
       }
       setAuthReady(true);
     });
@@ -139,6 +147,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       (err) => handleFirestoreError(err, OperationType.GET, `coinWallets/${uid}`)
     );
 
+    const unsubPointWallet = onSnapshot(
+      doc(db, 'pointWallets', uid),
+      (snap) => {
+        setPointWallet(snap.exists() ? (snap.data() as PointWallet) : null);
+      },
+      (err) => handleFirestoreError(err, OperationType.GET, `pointWallets/${uid}`)
+    );
+
     const unsubVip = onSnapshot(
       doc(db, 'vipMemberships', uid),
       (snap) => {
@@ -171,25 +187,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       (err) => handleFirestoreError(err, OperationType.LIST, `userInventory/${uid}/items`)
     );
 
-    const unsubAdmin = onSnapshot(
-      doc(db, 'admins', uid),
-      (snap) => {
-        setHasAdminDoc(snap.exists());
-      },
-      () => {
-        setHasAdminDoc(false);
-      }
-    );
-
     return () => {
       unsubUser();
       unsubProfile();
       unsubWallet();
+      unsubPointWallet();
       unsubVip();
       unsubBlocked();
       unsubFollowing();
       unsubInventory();
-      unsubAdmin();
     };
   }, [authReady, uid]);
 
@@ -198,10 +204,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return Boolean(firebaseUser.emailVerified || firebaseUser.phoneNumber);
   }, [firebaseUser]);
 
+  // Exclusive Super Admin Gate: ONLY verified rayanyaqoob01@gmail.com
   const isAdmin = useMemo(() => {
-    if (!firebaseUser || !firebaseUser.emailVerified) return false;
-    return hasAdminDoc || firebaseUser.email === BOOTSTRAPPED_ADMIN_EMAIL;
-  }, [firebaseUser, hasAdminDoc]);
+    if (!firebaseUser || !firebaseUser.emailVerified || !firebaseUser.email) return false;
+    return firebaseUser.email.trim().toLowerCase() === EXCLUSIVE_SUPER_ADMIN_EMAIL;
+  }, [firebaseUser]);
 
   const loginWithGoogle = async () => {
     const provider = new GoogleAuthProvider();
@@ -257,6 +264,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const refreshVerificationState = async (): Promise<boolean> => {
     if (!auth.currentUser) return false;
     await reload(auth.currentUser);
+    await auth.currentUser.getIdToken(true);
     const refreshed = auth.currentUser;
     setFirebaseUser(refreshed ? ({ ...refreshed } as User) : null);
     return Boolean(refreshed?.emailVerified || refreshed?.phoneNumber);
@@ -307,6 +315,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         userPrivate,
         profile,
         wallet,
+        pointWallet,
         vip,
         blockedUsers,
         followingIds,

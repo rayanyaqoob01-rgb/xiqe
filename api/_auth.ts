@@ -1,7 +1,11 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { cert, getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
+
+export const SUPER_ADMIN_EMAIL = 'rayanyaqoob01@gmail.com';
+const EPHEMERAL_ACTION_SECRET = crypto.randomBytes(32).toString('hex');
 
 export interface VercelLikeRequest {
   method?: string;
@@ -21,6 +25,25 @@ export interface VerifiedAuthUser {
   email?: string;
   emailVerified: boolean;
   phoneNumber?: string;
+}
+
+export function isVerifiedSuperAdmin(user: VerifiedAuthUser | null | undefined): boolean {
+  if (!user || !user.emailVerified || !user.email) return false;
+  return user.email.trim().toLowerCase() === SUPER_ADMIN_EMAIL;
+}
+
+export function signAdminActionReceipt(payload: {
+  txId: string;
+  auditId: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  adminUid: string;
+  issuedAt: number;
+}): string {
+  const secret = process.env.ADMIN_ACTION_SECRET?.trim() || EPHEMERAL_ACTION_SECRET;
+  const canonical = `${payload.txId}|${payload.auditId}|${payload.action}|${payload.targetType}|${payload.targetId}|${payload.adminUid}|${payload.issuedAt}`;
+  return crypto.createHmac('sha256', secret).update(canonical).digest('hex');
 }
 
 export function getFirebaseProjectId(): string {
@@ -139,5 +162,5 @@ export function applySecurityHeaders(res: VercelLikeResponse, req?: VercelLikeRe
     res.setHeader('Vary', 'Origin');
   }
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Google-AdMob-Token');
 }

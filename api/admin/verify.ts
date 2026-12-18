@@ -1,5 +1,6 @@
 import {
   applySecurityHeaders,
+  isVerifiedSuperAdmin,
   verifyBearerUser,
   type VercelLikeRequest,
   type VercelLikeResponse,
@@ -14,7 +15,7 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
     return;
   }
   if (req.method !== 'POST') {
-    res.status(405).json({ error: 'METHOD_NOT_ALLOWED' });
+    res.status(405).json({ error: 'METHOD_NOT_ALLOWED', message: 'Use POST for Super Admin verification.' });
     return;
   }
 
@@ -22,12 +23,25 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
     const user = await verifyBearerUser(req, res);
     if (!user) return;
 
-    const isAdminEmail = user.emailVerified && user.email === 'rayanyaqoob01@gmail.com';
+    const isSuperAdmin = isVerifiedSuperAdmin(user);
+    if (!isSuperAdmin) {
+      res.status(403).json({
+        error: 'SUPER_ADMIN_FORBIDDEN',
+        message: 'Access restricted to the verified XEQI LIVE Super Admin account.',
+        verified: false,
+        isSuperAdmin: false,
+        isBootstrappedAdmin: false,
+      });
+      return;
+    }
+
     res.status(200).json({
+      verified: true,
       uid: user.uid,
       email: user.email || null,
       emailVerified: user.emailVerified,
-      isBootstrappedAdmin: isAdminEmail,
+      isSuperAdmin: true,
+      isBootstrappedAdmin: true,
     });
   } catch (error) {
     res.status(500).json({

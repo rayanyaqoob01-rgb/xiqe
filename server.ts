@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import crypto from 'crypto';
 import express, { NextFunction, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -14,6 +15,8 @@ const { RtcTokenBuilder, RtcRole } = agoraTokenPkg;
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const HEX_32_RE = /^[0-9a-fA-F]{32}$/;
+const SUPER_ADMIN_EMAIL = 'rayanyaqoob01@gmail.com';
+const EPHEMERAL_ADMIN_SECRET = crypto.randomBytes(32).toString('hex');
 
 // Load firebase-applet-config.json or env safely
 function loadFirebaseProjectId(): string {
@@ -134,15 +137,84 @@ async function requireFirebaseAuth(req: AuthedRequest, res: Response, next: Next
   }
 }
 
+function isVerifiedSuperAdminUser(user?: AuthedRequest['authUser']): boolean {
+  if (!user || !user.emailVerified || !user.email) return false;
+  return user.email.trim().toLowerCase() === SUPER_ADMIN_EMAIL;
+}
+
+function requireSuperAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
+  if (!isVerifiedSuperAdminUser(req.authUser)) {
+    res.status(403).json({
+      error: 'SUPER_ADMIN_FORBIDDEN',
+      message: 'Access restricted to the verified XEQI LIVE Super Admin account.',
+    });
+    return;
+  }
+  next();
+}
+
+function signAdminReceipt(payload: {
+  txId: string;
+  auditId: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  adminUid: string;
+  issuedAt: number;
+}): string {
+  const secret = process.env.ADMIN_ACTION_SECRET?.trim() || EPHEMERAL_ADMIN_SECRET;
+  const canonical = `${payload.txId}|${payload.auditId}|${payload.action}|${payload.targetType}|${payload.targetId}|${payload.adminUid}|${payload.issuedAt}`;
+  return crypto.createHmac('sha256', secret).update(canonical).digest('hex');
+}
+
 const agoraTokenSchema = z.object({
   channelName: z
     .string()
     .min(3)
     .max(64)
     .regex(/^[a-zA-Z0-9_-]+$/, 'Invalid channel name format'),
-  roomType: z.enum(['live', 'party']),
+  roomType: z.enum(['live', 'party', 'call']),
   role: z.enum(['publisher', 'subscriber']),
   agoraUid: z.number().int().min(1).max(2147483647).optional(),
+});
+
+const callAuthSchema = z.object({
+  receiverId: z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/),
+  callType: z.enum(['audio', 'video']),
+});
+
+const roomPinVerifySchema = z.object({
+  pin: z.string().min(1).max(64),
+  expectedHash: z.string().min(16).max(128).regex(/^[a-fA-F0-9]+$/),
+});
+
+const adminAuthorizeActionSchema = z.object({
+  action: z.enum([
+    'adjust_coins',
+    'adjust_points',
+    'adjust_score',
+    'review_host',
+    'publish_gift',
+    'update_gift',
+    'delete_gift',
+    'bulk_gifts',
+    'suspend_user',
+    'suspend_room',
+    'save_admob',
+    'save_vip_catalog',
+    'resolve_report',
+    'broadcast_notification',
+    'resolve_suspicious',
+  ]),
+  targetType: z.string().min(1).max(48),
+  targetId: z.string().min(1).max(160),
+  amount: z.number().finite().optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
+});
+
+const admobReportSchema = z.object({
+  accountId: z.string().max(128).optional(),
+  days: z.number().int().min(1).max(90).optional(),
 });
 
 const checkoutSchema = z.object({
@@ -160,7 +232,7 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
 
-  // Security headers + CORS for Vercel <-> Railway cross-origin API calls
+  // Security headers + CORS for Vercel Serverless & local preview API calls
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -170,7 +242,7 @@ async function startServer() {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Google-AdMob-Token');
       res.setHeader('Access-Control-Max-Age', '86400');
     }
 
@@ -440,16 +512,372 @@ async function startServer() {
     }
   });
 
-  // Admin verification probe (requires verified email matching admin email or registry)
+  // Private 1-to-1 Call Authorization (Audio 50-point billing check metadata)
+  app.post('/api/calls/authorize', requireFirebaseAuth, (req: AuthedRequest, res) => {
+    const user = req.authUser!;
+    if (!user.emailVerified && !user.phoneNumber) {
+      res.status(403).json({
+        error: 'VERIFICATION_REQUIRED',
+        message: 'Please verify your email or phone number before placing private calls.',
+      });
+      return;
+    }
+
+    const parsed = callAuthSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Invalid call authorization request.' });
+      return;
+    }
+    if (parsed.data.receiverId === user.uid) {
+      res.status(400).json({ error: 'SELF_CALL_FORBIDDEN', message: 'You cannot place a call to yourself.' });
+      return;
+    }
+
+    const callId = `call_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const channelName = `c_${callId}`.slice(0, 64);
+    const pointCost = parsed.data.callType === 'audio' ? 50 : 0;
+
+    res.json({
+      authorized: true,
+      callId,
+      channelName,
+      callType: parsed.data.callType,
+      pointCost,
+      idempotencyKey: `call_charge_${callId}`,
+    });
+  });
+
+  // Party Room PIN Verification (constant-time SHA-256 compare)
+  app.post('/api/rooms/verify-password', requireFirebaseAuth, (req, res) => {
+    const parsed = roomPinVerifySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Invalid PIN verification payload.' });
+      return;
+    }
+    const computedHex = crypto.createHash('sha256').update(parsed.data.pin.trim()).digest('hex');
+    const a = Buffer.from(computedHex, 'hex');
+    const b = Buffer.from(parsed.data.expectedHash.toLowerCase(), 'hex');
+    const valid = a.length === b.length && crypto.timingSafeEqual(a, b);
+    res.json({ valid });
+  });
+
+  // Exclusive Super Admin Verification (requires verified rayanyaqoob01@gmail.com)
   app.post('/api/admin/verify', requireFirebaseAuth, (req: AuthedRequest, res) => {
     const user = req.authUser!;
-    const isAdminEmail = user.emailVerified && user.email === 'rayanyaqoob01@gmail.com';
+    if (!isVerifiedSuperAdminUser(user)) {
+      res.status(403).json({
+        error: 'SUPER_ADMIN_FORBIDDEN',
+        message: 'Access restricted to the verified XEQI LIVE Super Admin account.',
+        verified: false,
+        isSuperAdmin: false,
+        isBootstrappedAdmin: false,
+      });
+      return;
+    }
     res.json({
+      verified: true,
       uid: user.uid,
       email: user.email || null,
       emailVerified: user.emailVerified,
-      isBootstrappedAdmin: isAdminEmail,
+      isSuperAdmin: true,
+      isBootstrappedAdmin: true,
     });
+  });
+
+  // Server-Authorized Super Admin Privileged Action Receipt
+  app.post('/api/admin/authorize-action', requireFirebaseAuth, requireSuperAdmin, (req: AuthedRequest, res) => {
+    const user = req.authUser!;
+    const parsed = adminAuthorizeActionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'VALIDATION_ERROR',
+        message: parsed.error.issues[0]?.message || 'Invalid admin authorization payload.',
+      });
+      return;
+    }
+
+    const issuedAt = Date.now();
+    const suffix = crypto.randomBytes(4).toString('hex');
+    const txId = `adtx_${issuedAt}_${suffix}`;
+    const auditId = `aud_${issuedAt}_${suffix}`;
+    const signature = signAdminReceipt({
+      txId,
+      auditId,
+      action: parsed.data.action,
+      targetType: parsed.data.targetType,
+      targetId: parsed.data.targetId,
+      adminUid: user.uid,
+      issuedAt,
+    });
+
+    res.json({
+      authorized: true,
+      txId,
+      auditId,
+      signature,
+      issuedAt,
+    });
+  });
+
+  // Live Google AdMob Reporting API Proxy (Super Admin OAuth token in header, zero fake metrics)
+  app.post('/api/admin/admob/reports', requireFirebaseAuth, requireSuperAdmin, async (req: AuthedRequest, res) => {
+    const rawHeader = req.headers['x-google-admob-token'];
+    const admobToken = (Array.isArray(rawHeader) ? rawHeader[0] : rawHeader || '').trim();
+    if (!admobToken) {
+      res.json({
+        connected: false,
+        error: 'MISSING_ADMOB_OAUTH_TOKEN',
+        message: 'Connect Google AdMob via OAuth to load live publisher reporting.',
+      });
+      return;
+    }
+
+    const parsed = admobReportSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Invalid AdMob report request parameters.' });
+      return;
+    }
+
+    try {
+      const accountsRes = await fetch('https://admob.googleapis.com/v1/accounts', {
+        headers: { Authorization: `Bearer ${admobToken}` },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!accountsRes.ok) {
+        const errBody = (await accountsRes.json().catch(() => ({}))) as { error?: { message?: string; status?: string } };
+        res.json({
+          connected: false,
+          error: errBody.error?.status || 'ADMOB_API_ERROR',
+          message:
+            errBody.error?.message ||
+            `AdMob API returned HTTP ${accountsRes.status}. Ensure the AdMob API is enabled in Google Cloud and the signed-in Google account owns an AdMob publisher account.`,
+        });
+        return;
+      }
+
+      const accountsData = (await accountsRes.json()) as {
+        account?: { name?: string; publisherId?: string; reportingTimeZone?: string; currencyCode?: string }[];
+      };
+      const accounts = (accountsData.account || []).map((a) => ({
+        name: a.name || '',
+        publisherId: a.publisherId || '',
+        reportingTimeZone: a.reportingTimeZone || '',
+        currencyCode: a.currencyCode || 'USD',
+      }));
+      if (accounts.length === 0) {
+        res.json({
+          connected: false,
+          error: 'NO_ADMOB_PUBLISHER_ACCOUNT',
+          message: 'No Google AdMob publisher account was found for this Google account.',
+        });
+        return;
+      }
+
+      const targetAccount =
+        (parsed.data.accountId && accounts.find((a) => a.name === parsed.data.accountId || a.publisherId === parsed.data.accountId)) ||
+        accounts[0];
+      const days = parsed.data.days ?? 30;
+      const endDate = new Date();
+      const startDate = new Date(endDate.getTime() - days * 86_400_000);
+      const toTuple = (d: Date) => ({
+        year: d.getUTCFullYear(),
+        month: d.getUTCMonth() + 1,
+        day: d.getUTCDate(),
+      });
+
+      const reportRes = await fetch(`https://admob.googleapis.com/v1/${targetAccount.name}/networkReport:generate`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${admobToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          reportSpec: {
+            dateRange: { startDate: toTuple(startDate), endDate: toTuple(endDate) },
+            dimensions: ['DATE', 'FORMAT'],
+            metrics: ['ESTIMATED_EARNINGS', 'IMPRESSIONS', 'CLICKS', 'OBSERVED_ECPM'],
+            sortConditions: [{ dimension: 'DATE', order: 'DESCENDING' }],
+          },
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+
+      if (!reportRes.ok) {
+        const errBody = (await reportRes.json().catch(() => ({}))) as { error?: { message?: string; status?: string } };
+        res.json({
+          connected: false,
+          accounts,
+          error: errBody.error?.status || 'ADMOB_REPORT_ERROR',
+          message: errBody.error?.message || `AdMob networkReport API returned HTTP ${reportRes.status}.`,
+        });
+        return;
+      }
+
+      const chunks = (await reportRes.json()) as {
+        row?: {
+          dimensionValues?: Record<string, { value?: string }>;
+          metricValues?: Record<string, { integerValue?: string; doubleValue?: number; microsValue?: string }>;
+        };
+      }[];
+      const rows = chunks
+        .filter((c) => Boolean(c.row))
+        .map((c) => {
+          const dims = c.row?.dimensionValues || {};
+          const metrics = c.row?.metricValues || {};
+          const earnings = Number(metrics.ESTIMATED_EARNINGS?.microsValue || 0) / 1_000_000;
+          const impressions = Number(metrics.IMPRESSIONS?.integerValue || 0);
+          const clicks = Number(metrics.CLICKS?.integerValue || 0);
+          const ecpm =
+            typeof metrics.OBSERVED_ECPM?.doubleValue === 'number'
+              ? metrics.OBSERVED_ECPM.doubleValue
+              : Number(metrics.OBSERVED_ECPM?.microsValue || 0) / 1_000_000;
+          return {
+            date: dims.DATE?.value || '',
+            format: dims.FORMAT?.value || 'ALL',
+            earnings,
+            impressions,
+            clicks,
+            ecpm,
+          };
+        });
+
+      const totals = rows.reduce(
+        (acc, r) => ({
+          earnings: acc.earnings + r.earnings,
+          impressions: acc.impressions + r.impressions,
+          clicks: acc.clicks + r.clicks,
+        }),
+        { earnings: 0, impressions: 0, clicks: 0 }
+      );
+
+      res.json({
+        connected: true,
+        account: targetAccount,
+        accounts,
+        rows,
+        totals: {
+          ...totals,
+          ecpm: totals.impressions > 0 ? (totals.earnings / totals.impressions) * 1000 : 0,
+        },
+      });
+    } catch (error) {
+      res.json({
+        connected: false,
+        error: 'ADMOB_FETCH_FAILED',
+        message: error instanceof Error ? error.message : 'Unable to reach Google AdMob Reporting API.',
+      });
+    }
+  });
+
+  // Official YouTube URL parser + oEmbed metadata lookup for Cinema Mode (strict allowlisted host)
+  app.post('/api/youtube/validate', requireFirebaseAuth, async (req: AuthedRequest, res) => {
+    const user = req.authUser!;
+    if (!checkRateLimit(`yt:${user.uid}`, 30, 60_000)) {
+      res.status(429).json({ error: 'RATE_LIMITED', message: 'Too many YouTube validation requests.' });
+      return;
+    }
+
+    const rawUrl = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+    if (!rawUrl || rawUrl.length > 500) {
+      res.status(400).json({
+        valid: false,
+        error: 'INVALID_YOUTUBE_URL',
+        message: 'Please enter a valid YouTube link.',
+      });
+      return;
+    }
+
+    const normalized = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(normalized);
+    } catch {
+      res.status(400).json({ valid: false, error: 'INVALID_YOUTUBE_URL', message: 'Malformed YouTube URL.' });
+      return;
+    }
+
+    const allowedHosts = new Set([
+      'youtube.com',
+      'www.youtube.com',
+      'm.youtube.com',
+      'music.youtube.com',
+      'youtube-nocookie.com',
+      'www.youtube-nocookie.com',
+      'youtu.be',
+    ]);
+    const host = parsedUrl.hostname.toLowerCase();
+    if (!allowedHosts.has(host)) {
+      res.status(400).json({
+        valid: false,
+        error: 'UNSUPPORTED_HOST',
+        message: 'Only official YouTube links (youtube.com or youtu.be) are supported.',
+      });
+      return;
+    }
+
+    const segments = parsedUrl.pathname.split('/').filter(Boolean);
+    let videoId: string | null = null;
+    if (host === 'youtu.be') videoId = segments[0] || null;
+    else if (parsedUrl.pathname === '/watch' || parsedUrl.pathname === '/watch/') {
+      videoId = parsedUrl.searchParams.get('v');
+    } else if (segments.length >= 2 && ['live', 'shorts', 'embed', 'v'].includes(segments[0])) {
+      videoId = segments[1];
+    } else {
+      videoId = parsedUrl.searchParams.get('v');
+    }
+
+    if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
+      res.status(400).json({
+        valid: false,
+        error: 'INVALID_VIDEO_ID',
+        message: 'Could not find a valid YouTube video ID in that link.',
+      });
+      return;
+    }
+
+    const canonicalUrl = `https://www.youtube.com/watch?v=${videoId}`;
+    try {
+      const oembedRes = await fetch(
+        `https://www.youtube.com/oembed?url=${encodeURIComponent(canonicalUrl)}&format=json`,
+        { signal: AbortSignal.timeout(5000) }
+      );
+      if (!oembedRes.ok) {
+        res.json({
+          valid: true,
+          videoId,
+          canonicalUrl,
+          title: `YouTube Video (${videoId})`,
+          authorName: 'YouTube',
+          thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+          embedRestricted: oembedRes.status === 401 || oembedRes.status === 403,
+        });
+        return;
+      }
+      const meta = (await oembedRes.json()) as {
+        title?: string;
+        author_name?: string;
+        thumbnail_url?: string;
+      };
+      res.json({
+        valid: true,
+        videoId,
+        canonicalUrl,
+        title: (meta.title || `YouTube Video (${videoId})`).slice(0, 160),
+        authorName: (meta.author_name || 'YouTube').slice(0, 64),
+        thumbnailUrl: meta.thumbnail_url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+        embedRestricted: false,
+      });
+    } catch {
+      res.json({
+        valid: true,
+        videoId,
+        canonicalUrl,
+        title: `YouTube Video (${videoId})`,
+        authorName: 'YouTube',
+        thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+        embedRestricted: false,
+      });
+    }
   });
 
   // Ensure unknown /api/* paths always return structured JSON 404 (never HTML)

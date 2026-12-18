@@ -1,16 +1,5 @@
-const rawBaseUrl = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() || '';
-const normalizedBaseUrl = rawBaseUrl.replace(/\/+$/, '');
-
 export function getApiUrl(path: string): string {
-  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  if (!normalizedBaseUrl) {
-    return normalizedPath;
-  }
-  return `${normalizedBaseUrl}${normalizedPath}`;
-}
-
-export function getConfiguredApiBaseUrl(): string {
-  return normalizedBaseUrl;
+  return path.startsWith('/') ? path : `/${path}`;
 }
 
 export async function parseApiJson<T = Record<string, unknown>>(

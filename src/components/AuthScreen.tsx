@@ -55,19 +55,24 @@ export const AuthScreen: React.FC<{ needsVerificationOnly?: boolean }> = ({ need
 
   if (showSplash) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-[#13072E] via-[#280D58] to-[#0B112B] flex flex-col items-center justify-center p-6">
-        <div className="animate-pulse">
-          <XeqiLogo size="lg" showTagline />
+      <div className="min-h-screen relative overflow-hidden bg-[#080511] flex flex-col items-center justify-center p-6">
+        <div className="pointer-events-none absolute -top-28 -left-24 w-96 h-96 rounded-full bg-blue-600/25 blur-3xl" />
+        <div className="pointer-events-none absolute top-1/3 -right-24 w-96 h-96 rounded-full bg-fuchsia-600/25 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-24 left-1/4 w-96 h-96 rounded-full bg-purple-700/30 blur-3xl" />
+        <div className="relative z-10 flex flex-col items-center">
+          <XeqiLogo size="splash" showTagline />
+          <div className="mt-10 w-8 h-8 rounded-full border-2 border-purple-500/25 border-t-purple-400 animate-spin" />
         </div>
-        <p className="mt-6 text-xs text-purple-200/70 tracking-widest uppercase">Connecting Real-Time Community</p>
       </div>
     );
   }
 
   if (needsVerificationOnly && firebaseUser) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-[#13072E] via-[#210A47] to-[#0B112B] flex items-center justify-center p-4">
-        <div className="max-w-md w-full rounded-3xl bg-white/[0.06] border border-white/15 backdrop-blur-xl p-7 space-y-5 text-center shadow-2xl">
+      <div className="min-h-screen relative overflow-hidden bg-[#080511] flex items-center justify-center p-4">
+        <div className="pointer-events-none absolute -top-24 -left-24 w-96 h-96 rounded-full bg-purple-700/25 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-24 -right-24 w-96 h-96 rounded-full bg-blue-600/20 blur-3xl" />
+        <div className="relative z-10 max-w-md w-full rounded-3xl bg-[#140F22]/90 border border-purple-400/25 backdrop-blur-xl p-7 space-y-5 text-center shadow-2xl">
           <div className="mx-auto w-14 h-14 rounded-2xl bg-gradient-to-br from-purple-500 to-pink-500 flex items-center justify-center">
             <Mail className="w-7 h-7 text-white" />
           </div>
@@ -207,10 +212,11 @@ export const AuthScreen: React.FC<{ needsVerificationOnly?: boolean }> = ({ need
   };
 
   return (
-    <div className="min-h-screen relative overflow-hidden bg-gradient-to-b from-[#160836] via-[#2A0E5B] to-[#0B0F26] flex items-center justify-center p-4 sm:p-8">
-      {/* Ambient Radial Accents */}
-      <div className="pointer-events-none absolute -top-24 -left-24 w-96 h-96 rounded-full bg-fuchsia-600/25 blur-3xl" />
-      <div className="pointer-events-none absolute -bottom-24 -right-24 w-96 h-96 rounded-full bg-blue-600/25 blur-3xl" />
+    <div className="min-h-screen relative overflow-hidden bg-[#080511] flex items-center justify-center p-4 sm:p-8">
+      {/* Ambient Cosmic Light Waves */}
+      <div className="pointer-events-none absolute -top-24 -left-24 w-96 h-96 rounded-full bg-purple-600/25 blur-3xl" />
+      <div className="pointer-events-none absolute top-1/4 -right-24 w-80 h-80 rounded-full bg-fuchsia-600/20 blur-3xl" />
+      <div className="pointer-events-none absolute -bottom-24 left-1/3 w-96 h-96 rounded-full bg-blue-600/25 blur-3xl" />
 
       <div className="relative z-10 w-full max-w-5xl grid lg:grid-cols-2 gap-8 items-center">
         {/* Brand Showcase Side (Desktop) */}
@@ -223,15 +229,15 @@ export const AuthScreen: React.FC<{ needsVerificationOnly?: boolean }> = ({ need
             Stream your moments with ultra-low latency Agora video, open multi-seat voice lounges with animated themes, and celebrate creators with interactive gifts.
           </p>
           <div className="grid grid-cols-3 gap-4 pt-2 max-w-md">
-            <div className="rounded-2xl bg-white/[0.06] border border-white/10 p-4">
+            <div className="rounded-2xl bg-[#140F22]/90 border border-purple-500/25 p-4">
               <p className="text-lg font-display font-bold text-white">Live HD</p>
               <p className="text-xs text-purple-200/75 mt-1">Real-time camera &amp; audio rooms</p>
             </div>
-            <div className="rounded-2xl bg-white/[0.06] border border-white/10 p-4">
+            <div className="rounded-2xl bg-[#140F22]/90 border border-purple-500/25 p-4">
               <p className="text-lg font-display font-bold text-white">8-Seat Voice</p>
               <p className="text-xs text-purple-200/75 mt-1">Isolated party lounges</p>
             </div>
-            <div className="rounded-2xl bg-white/[0.06] border border-white/10 p-4">
+            <div className="rounded-2xl bg-[#140F22]/90 border border-purple-500/25 p-4">
               <p className="text-lg font-display font-bold text-white">VIP &amp; Gifts</p>
               <p className="text-xs text-purple-200/75 mt-1">Atomic coin wallet ledger</p>
             </div>
@@ -239,9 +245,9 @@ export const AuthScreen: React.FC<{ needsVerificationOnly?: boolean }> = ({ need
         </div>
 
         {/* Auth Card */}
-        <div className="w-full max-w-md mx-auto rounded-3xl bg-white/[0.08] border border-white/15 backdrop-blur-2xl p-6 sm:p-8 shadow-2xl space-y-6">
-          <div className="flex items-center justify-between lg:hidden">
-            <XeqiLogo size="md" showTagline />
+        <div className="w-full max-w-md mx-auto rounded-3xl bg-[#140F22]/90 border border-purple-400/25 backdrop-blur-2xl p-6 sm:p-8 shadow-2xl space-y-6">
+          <div className="flex items-center justify-center lg:hidden">
+            <XeqiLogo size="splash" showTagline />
           </div>
 
           {mode !== 'welcome' && (

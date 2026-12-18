@@ -57,7 +57,7 @@ Configure these in your server Secrets / `.env` / Vercel Environment Variables (
    - Build Command: `npm run build`
    - Output Directory: `dist`
    - Add the environment variables listed above in **Vercel -> Project Settings -> Environment Variables**.
-   - Note: For full-stack Express API routes (`/api/agora/token`, `/api/payments/*`), run `npm run start` on a Node host (Cloud Run / Render / Railway) or deploy Firebase Cloud Functions for token & payment endpoints.
+   - Note: On Firebase Spark (Free) plan, `/api/*` runs as Vercel Serverless Functions (`api/*.ts`) for server-side Agora token signing, Stripe verification, call authorization, YouTube oEmbed checks, and Super Admin action verification. Cloud Functions (`functions/`) remain un-deployed until Firebase Blaze billing is approved.
 
 ## Local Verification
 

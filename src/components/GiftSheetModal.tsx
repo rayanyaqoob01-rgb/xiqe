@@ -6,7 +6,7 @@ import { DEFAULT_GIFTS } from '../lib/catalogDefaults';
 import { db } from '../lib/firebase';
 import { sendGiftAtomic } from '../lib/firestoreService';
 import type { GiftCategory, GiftItem } from '../types/xeqi';
-import { GiftArtIcon } from './GiftEffects';
+import { GiftThumbnailVisual } from './GiftEffects';
 
 const GIFT_CATEGORIES: GiftCategory[] = [
   'Popular',
@@ -126,8 +126,8 @@ export const GiftSheetModal: React.FC<GiftSheetModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-sm">
-      <div className="w-full max-w-lg rounded-t-3xl sm:rounded-3xl bg-[#160B2E] border border-white/15 shadow-2xl overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm">
+      <div className="w-full max-w-lg rounded-t-3xl sm:rounded-3xl bg-[#140F22] border border-[#8B5CF6]/30 shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
           <div>
@@ -151,10 +151,10 @@ export const GiftSheetModal: React.FC<GiftSheetModalProps> = ({
               key={cat}
               type="button"
               onClick={() => setSelectedCategory(cat)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+              className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                 selectedCategory === cat
-                  ? 'bg-gradient-to-r from-purple-600 to-pink-500 text-white'
-                  : 'text-purple-200/75 hover:text-white hover:bg-white/10'
+                  ? 'bg-gradient-to-r from-[#8B5CF6] to-[#6D28D9] text-white'
+                  : 'text-white/70 hover:text-white hover:bg-white/10'
               }`}
             >
               {cat}
@@ -173,12 +173,12 @@ export const GiftSheetModal: React.FC<GiftSheetModalProps> = ({
                 onClick={() => setSelectedGift(gift)}
                 className={`rounded-2xl p-3 flex flex-col items-center text-center border transition-all ${
                   active
-                    ? 'bg-gradient-to-b from-pink-500/25 to-purple-600/25 border-pink-400 shadow-lg'
-                    : 'bg-white/[0.04] border-white/10 hover:bg-white/[0.08]'
+                    ? 'bg-gradient-to-b from-[#8B5CF6]/25 to-[#EC4899]/20 border-[#8B5CF6] shadow-lg'
+                    : 'bg-[#1D1631]/80 border-white/10 hover:border-white/25'
                 }`}
               >
                 <div className="w-11 h-11 rounded-xl bg-black/25 flex items-center justify-center mb-2">
-                  <GiftArtIcon iconKey={gift.iconKey} className="w-7 h-7" />
+                  <GiftThumbnailVisual gift={gift} className="w-7 h-7" />
                 </div>
                 <span className="text-xs font-semibold text-white truncate w-full">{gift.name}</span>
                 <span className="mt-1 inline-flex items-center gap-1 text-[11px] font-mono tabular-nums text-amber-300">
@@ -225,7 +225,7 @@ export const GiftSheetModal: React.FC<GiftSheetModalProps> = ({
                   type="button"
                   onClick={() => setQuantity(q)}
                   className={`px-2.5 py-1.5 rounded-lg text-xs font-mono tabular-nums transition-colors ${
-                    quantity === q ? 'bg-pink-500 text-white font-semibold' : 'text-purple-200 hover:text-white'
+                    quantity === q ? 'bg-[#8B5CF6] text-white font-semibold' : 'text-white/70 hover:text-white'
                   }`}
                 >
                   {q}
@@ -237,7 +237,7 @@ export const GiftSheetModal: React.FC<GiftSheetModalProps> = ({
               type="button"
               disabled={sending || !selectedGift}
               onClick={handleSend}
-              className="min-h-[42px] px-4 rounded-xl bg-gradient-to-r from-purple-600 via-pink-500 to-blue-500 text-xs font-semibold text-white inline-flex items-center gap-1.5 hover:opacity-95 disabled:opacity-50"
+              className="min-h-[42px] px-4 rounded-xl bg-gradient-to-r from-[#EC4899] via-[#A855F7] to-[#7C3AED] text-xs font-semibold text-white inline-flex items-center gap-1.5 hover:opacity-95 disabled:opacity-50"
             >
               <Send className="w-3.5 h-3.5" />
               {sending ? 'Sending...' : `Send (${totalCost.toLocaleString()})`}

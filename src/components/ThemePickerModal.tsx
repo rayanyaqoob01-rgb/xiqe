@@ -84,8 +84,8 @@ export const ThemePickerModal: React.FC<ThemePickerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-sm">
-      <div className="w-full max-w-lg rounded-t-3xl sm:rounded-3xl bg-[#160B2E] border border-white/15 shadow-2xl overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm">
+      <div className="w-full max-w-lg rounded-t-3xl sm:rounded-3xl bg-[#140F22] border border-[#8B5CF6]/30 shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-pink-300" />
@@ -107,10 +107,10 @@ export const ThemePickerModal: React.FC<ThemePickerModalProps> = ({
               key={c}
               type="button"
               onClick={() => setCategory(c)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+              className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                 category === c
-                  ? 'bg-gradient-to-r from-purple-600 to-pink-500 text-white'
-                  : 'text-purple-200/75 hover:text-white hover:bg-white/10'
+                  ? 'bg-gradient-to-r from-[#8B5CF6] to-[#6D28D9] text-white'
+                  : 'text-white/70 hover:text-white hover:bg-white/10'
               }`}
             >
               {c}
@@ -136,7 +136,7 @@ export const ThemePickerModal: React.FC<ThemePickerModalProps> = ({
                 disabled={busyId === theme.id}
                 onClick={() => handleApplyOrBuy(theme)}
                 className={`group rounded-2xl overflow-hidden border text-left transition-all ${
-                  isActive ? 'border-pink-400 ring-2 ring-pink-400/40' : 'border-white/15 hover:border-white/30'
+                  isActive ? 'border-[#8B5CF6] ring-2 ring-[#8B5CF6]/40' : 'border-white/15 hover:border-white/30'
                 }`}
               >
                 <div

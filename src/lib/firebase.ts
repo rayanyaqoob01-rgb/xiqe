@@ -135,3 +135,33 @@ export function formatFirebaseAuthError(error: unknown): string {
   }
 }
 
+export function formatUserFriendlyError(error: unknown, fallback: string): string {
+  const raw = error instanceof Error ? error.message.trim() : String(error || '').trim();
+  if (!raw) return fallback;
+
+  // Never leak raw serialized FirestoreErrorInfo JSON, emails, UIDs, or internal permission payloads in UI
+  if (raw.startsWith('{') && (raw.includes('"operationType"') || raw.includes('"authInfo"') || raw.includes('"error"'))) {
+    try {
+      const parsed = JSON.parse(raw) as { error?: string };
+      const inner = String(parsed.error || '');
+      if (/permission|insufficient|unauthenticated|unauthorized/i.test(inner)) {
+        return fallback;
+      }
+      if (/network|offline|unavailable|timeout/i.test(inner)) {
+        return 'Connection issue. Please check your internet and try again.';
+      }
+    } catch {
+      return fallback;
+    }
+    return fallback;
+  }
+
+  if (/missing or insufficient permissions|permission[-_]denied|authInfo|@.*\.com/i.test(raw)) {
+    return fallback;
+  }
+  if (/network[-_]request[-_]failed|client is offline|unavailable/i.test(raw)) {
+    return 'Connection issue. Please check your internet and try again.';
+  }
+  return raw;
+}
+

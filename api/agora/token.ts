@@ -16,7 +16,7 @@ const agoraTokenSchema = z.object({
     .min(3)
     .max(64)
     .regex(/^[a-zA-Z0-9_-]+$/, 'Invalid channel name format'),
-  roomType: z.enum(['live', 'party']),
+  roomType: z.enum(['live', 'party', 'call']),
   role: z.enum(['publisher', 'subscriber']),
   agoraUid: z.number().int().min(1).max(2147483647).optional(),
 });

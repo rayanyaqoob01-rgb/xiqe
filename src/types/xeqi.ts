@@ -17,12 +17,16 @@ export type GiftCategory =
 
 export type ThemeCategory = 'Free' | 'Gradient' | 'Royal' | 'Neon' | 'Space' | 'Luxury';
 
+export type CallType = 'audio' | 'video';
+
 export const BLUEPRINT_LIMITS = {
   USERNAME_MIN: 2,
   USERNAME_MAX: 32,
   BIO_MAX: 240,
   ROOM_TITLE_MIN: 2,
   ROOM_TITLE_MAX: 80,
+  ROOM_DESC_MAX: 240,
+  ANNOUNCEMENT_MAX: 240,
   COMMENT_MAX: 300,
   DM_MAX: 1000,
   REPORT_REASON_MAX: 80,
@@ -34,6 +38,14 @@ export interface PrivacySettings {
   showOnlineStatus: boolean;
   allowDMs: boolean;
   allowRoomInvites: boolean;
+  allowCalls?: boolean;
+}
+
+export interface WallMediaItem {
+  id: string;
+  url: string;
+  caption?: string;
+  createdAtMs: number;
 }
 
 export interface UserPrivate {
@@ -59,16 +71,57 @@ export interface UserProfile {
   countryCode?: string;
   level: number;
   xp: number;
+  wealthLevel?: number;
+  wealthXp?: number;
+  charmLevel?: number;
+  charmXp?: number;
+  totalScore?: number;
+  isTopGifter?: boolean;
+  isHost?: boolean;
+  hostVerified?: boolean;
+  explicitBadges?: string[];
+  photoWall?: WallMediaItem[];
+  videoWall?: WallMediaItem[];
   vipTier: VipTier;
   activeFrameId?: string;
   activeEntryEffectId?: string;
   followersCount: number;
   followingCount: number;
   likesCount: number;
+  visitorsCount?: number;
   isOnline: boolean;
   lastActiveAt?: Timestamp;
   createdAt: Timestamp;
   updatedAt: Timestamp;
+}
+
+export interface FollowRelation {
+  followerId: string;
+  targetId: string;
+  followerName?: string;
+  targetName?: string;
+  createdAt: Timestamp;
+}
+
+export interface FriendRelation {
+  ownerId: string;
+  friendId: string;
+  friendName: string;
+  friendAvatar?: string;
+  friendXeqiId?: string;
+  isBestFriend: boolean;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface ProfileVisitor {
+  visitorId: string;
+  profileId: string;
+  visitorName: string;
+  visitorAvatar?: string;
+  visitorLevel?: number;
+  visitCount: number;
+  visitedAt: Timestamp;
 }
 
 export interface BlockedUser {
@@ -86,6 +139,8 @@ export interface LiveRoom {
   hostLevel?: number;
   hostVipTier?: VipTier;
   title: string;
+  description?: string;
+  announcement?: string;
   category: string;
   country: string;
   countryCode: string;
@@ -93,6 +148,8 @@ export interface LiveRoom {
   themeId: string;
   coverUrl?: string;
   status: 'live' | 'ended';
+  isLocked?: boolean;
+  chatEnabled?: boolean;
   viewerCount: number;
   likesCount: number;
   giftTotalCoins: number;
@@ -110,7 +167,7 @@ export interface RoomComment {
   userAvatar?: string;
   userLevel?: number;
   vipTier?: VipTier;
-  type: 'chat' | 'gift' | 'join' | 'system';
+  type: 'chat' | 'gift' | 'join' | 'leave' | 'system';
   text: string;
   giftId?: string;
   giftName?: string;
@@ -123,7 +180,7 @@ export interface RoomParticipant {
   roomId: string;
   username: string;
   avatarUrl?: string;
-  role: 'host' | 'owner' | 'speaker' | 'audience' | 'listener';
+  role: 'host' | 'owner' | 'moderator' | 'speaker' | 'audience' | 'listener';
   joinedAt: Timestamp;
   lastSeenAt: Timestamp;
 }
@@ -134,12 +191,16 @@ export interface PartyRoom {
   ownerName: string;
   ownerAvatar?: string;
   name: string;
+  description?: string;
+  announcement?: string;
   category: string;
   country: string;
   countryCode: string;
   channelName: string;
   themeId: string;
   status: 'active' | 'ended';
+  isLocked?: boolean;
+  chatEnabled?: boolean;
   memberCount: number;
   maxSeats: number;
   micMode: 'open' | 'request' | 'host_only';
@@ -160,6 +221,104 @@ export interface PartySeat {
   updatedAt: Timestamp;
 }
 
+export interface RoomModerator {
+  userId: string;
+  roomId: string;
+  username: string;
+  avatarUrl?: string;
+  assignedBy: string;
+  createdAt: Timestamp;
+}
+
+export interface SeatRequest {
+  userId: string;
+  roomId: string;
+  username: string;
+  avatarUrl?: string;
+  seatIndex?: number;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface KickedUser {
+  userId: string;
+  roomId: string;
+  username?: string;
+  kickedBy: string;
+  reason?: string;
+  createdAt: Timestamp;
+}
+
+export interface RoomActivityEvent {
+  id: string;
+  roomId: string;
+  actorId: string;
+  actorName: string;
+  actorAvatar?: string;
+  action: string;
+  detail: string;
+  createdAt: Timestamp;
+}
+
+export interface CinemaState {
+  roomId: string;
+  enabled: boolean;
+  videoId: string;
+  title: string;
+  status: 'playing' | 'paused' | 'ended';
+  positionSec: number;
+  playbackUpdatedAtMs: number;
+  updatedBy: string;
+  updatedByName?: string;
+  allowModeratorControl: boolean;
+  updatedAt: Timestamp;
+}
+
+export interface CallSession {
+  id: string;
+  callType: CallType;
+  callerId: string;
+  callerName: string;
+  callerAvatar?: string;
+  receiverId: string;
+  receiverName: string;
+  receiverAvatar?: string;
+  participantIds: string[];
+  channelName: string;
+  status: 'ringing' | 'accepted' | 'rejected' | 'missed' | 'ended' | 'failed';
+  pointCost: number;
+  chargeProcessed: boolean;
+  idempotencyKey: string;
+  durationSec: number;
+  endReason?: string;
+  createdAt: Timestamp;
+  acceptedAt?: Timestamp;
+  endedAt?: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface PointWallet {
+  userId: string;
+  points: number;
+  totalEarned: number;
+  totalSpent: number;
+  lastTxId?: string;
+  updatedAt: Timestamp;
+}
+
+export interface PointTransaction {
+  id: string;
+  userId: string;
+  type: 'audio_call_charge' | 'admin_adjustment' | 'reward' | 'refund';
+  amount: number;
+  balanceAfter: number;
+  referenceId: string;
+  idempotencyKey?: string;
+  description: string;
+  createdAt: Timestamp;
+}
+
 export interface DirectMessage {
   id: string;
   senderId: string;
@@ -178,7 +337,17 @@ export interface AppNotification {
   actorId: string;
   actorName?: string;
   actorAvatar?: string;
-  type: 'system' | 'activity' | 'follow' | 'gift' | 'live_invite' | 'party_invite';
+  type:
+    | 'system'
+    | 'activity'
+    | 'follow'
+    | 'gift'
+    | 'live_invite'
+    | 'party_invite'
+    | 'audio_call'
+    | 'video_call'
+    | 'missed_call'
+    | 'host_review';
   title: string;
   body: string;
   targetRoomId?: string;
@@ -193,10 +362,17 @@ export interface GiftItem {
   category: GiftCategory;
   price: number;
   animationType: 'normal' | 'fullscreen';
+  giftType?: 'normal' | 'fullscreen';
   iconKey: string;
   imageUrl?: string;
+  thumbnailUrl?: string;
+  animationUrl?: string;
+  animationDurationSec?: number;
+  thumbnailStoragePath?: string;
+  animationStoragePath?: string;
   isActive: boolean;
   sortOrder: number;
+  publishedBy?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -315,4 +491,93 @@ export interface StoreCosmeticItem {
   coinPrice: number;
   accentGradient: string;
   description: string;
+}
+
+export interface LevelRewardConfig {
+  id: string;
+  track: 'wealth' | 'charm';
+  requiredLevel: number;
+  title: string;
+  rewardCoins: number;
+  rewardPoints: number;
+  badgeId?: string;
+}
+
+export interface HostApplication {
+  id: string;
+  userId: string;
+  xeqiId: string;
+  username: string;
+  avatarUrl?: string;
+  country?: string;
+  category: string;
+  bio: string;
+  sampleSchedule?: string;
+  status: 'pending' | 'approved' | 'rejected' | 'suspended';
+  verified: boolean;
+  reviewNote?: string;
+  reviewedBy?: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface AdminAuditLog {
+  id: string;
+  adminUid: string;
+  adminEmail: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  summary: string;
+  serverReceiptId?: string;
+  serverSignature?: string;
+  createdAt: Timestamp;
+}
+
+export interface LoginHistoryRecord {
+  id: string;
+  uid: string;
+  email?: string;
+  provider: string;
+  userAgent: string;
+  hostname: string;
+  createdAt: Timestamp;
+}
+
+export interface SuspiciousActivityRecord {
+  id: string;
+  userId: string;
+  username?: string;
+  severity: 'low' | 'medium' | 'high' | 'critical';
+  category: string;
+  detail: string;
+  status: 'open' | 'investigating' | 'resolved' | 'dismissed';
+  reviewedBy?: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface AdMobConfig {
+  id: 'admob';
+  appId: string;
+  bannerAdUnitId: string;
+  interstitialAdUnitId: string;
+  rewardedAdUnitId: string;
+  placements: {
+    homeBanner: boolean;
+    partyBanner: boolean;
+    roomExitInterstitial: boolean;
+    rewardedCoins: boolean;
+  };
+  notes?: string;
+  updatedBy: string;
+  updatedAt?: Timestamp;
+}
+
+export interface AdminActionReceipt {
+  authorized: boolean;
+  txId: string;
+  auditId: string;
+  signature: string;
+  issuedAt: number;
 }

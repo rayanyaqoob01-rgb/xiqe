@@ -29,7 +29,7 @@ class AgoraRoomController {
   private client: IAgoraRTCClient | null = null;
   private activeRoomId: string | null = null;
   private activeChannelName: string | null = null;
-  private activeRoomType: 'live' | 'party' | null = null;
+  private activeRoomType: 'live' | 'party' | 'call' | null = null;
   private activeRole: 'publisher' | 'subscriber' = 'subscriber';
   private localAudioTrack: IMicrophoneAudioTrack | null = null;
   private localVideoTrack: ICameraVideoTrack | null = null;
@@ -39,6 +39,7 @@ class AgoraRoomController {
   private sessionEpoch = 0;
   private callbacks: AgoraSessionCallbacks | undefined;
   private micRoleChain: Promise<void> = Promise.resolve();
+  private speakerVolume = 100;
 
   constructor() {
     AgoraRTC.onAutoplayFailed = () => {
@@ -50,9 +51,27 @@ class AgoraRoomController {
     return this.activeRoomId;
   }
 
+  public getSpeakerVolume(): number {
+    return this.speakerVolume;
+  }
+
+  public setSpeakerVolume(volume: number): void {
+    const clamped = Math.max(0, Math.min(100, Math.round(volume)));
+    this.speakerVolume = clamped;
+    this.remoteUsers.forEach((user) => {
+      if (user.audioTrack) {
+        try {
+          user.audioTrack.setVolume(clamped);
+        } catch {
+          // Ignore volume errors on disposing track
+        }
+      }
+    });
+  }
+
   public async fetchServerToken(params: {
     channelName: string;
-    roomType: 'live' | 'party';
+    roomType: 'live' | 'party' | 'call';
     role: 'publisher' | 'subscriber';
   }): Promise<AgoraTokenResponse> {
     const idToken = await getAuthIdToken();
@@ -81,6 +100,7 @@ class AgoraRoomController {
     this.remoteUsers.forEach((user) => {
       if (user.hasAudio && user.audioTrack) {
         try {
+          user.audioTrack.setVolume(this.speakerVolume);
           user.audioTrack.play();
         } catch {
           // Ignore playback error until user gesture
@@ -92,6 +112,7 @@ class AgoraRoomController {
   private playRemoteAudioSafely(user: IAgoraRTCRemoteUser) {
     if (!user.audioTrack) return;
     try {
+      user.audioTrack.setVolume(this.speakerVolume);
       user.audioTrack.play();
     } catch {
       this.callbacks?.onAutoplayBlocked?.();
@@ -102,7 +123,7 @@ class AgoraRoomController {
     client: IAgoraRTCClient,
     roomId: string,
     channelName: string,
-    roomType: 'live' | 'party',
+    roomType: 'live' | 'party' | 'call',
     callbacks?: AgoraSessionCallbacks
   ) {
     client.on('connection-state-change', (curState, _revState, reason) => {
@@ -148,7 +169,7 @@ class AgoraRoomController {
       callbacks?.onRemoteUsersChanged?.(Array.from(this.remoteUsers.values()));
     });
 
-    const renewHandler = async () => {
+    const renewHandler = async (didExpire: boolean) => {
       if (this.activeRoomId !== roomId) return;
       try {
         const refreshed = await this.fetchServerToken({
@@ -156,7 +177,21 @@ class AgoraRoomController {
           roomType,
           role: this.activeRole,
         });
-        if (this.activeRoomId === roomId && this.client === client) {
+        if (this.activeRoomId !== roomId || this.client !== client) return;
+        if (didExpire && client.connectionState === 'DISCONNECTED') {
+          if (roomType !== 'call') {
+            await client.setClientRole(this.activeRole === 'publisher' ? 'host' : 'audience');
+          }
+          await client.join(refreshed.appId, refreshed.channelName, refreshed.token, refreshed.uid);
+          if (this.activeRole === 'publisher') {
+            const tracksToPublish = [this.localAudioTrack, this.localVideoTrack].filter(
+              (t): t is IMicrophoneAudioTrack | ICameraVideoTrack => Boolean(t)
+            );
+            if (tracksToPublish.length > 0) {
+              await client.publish(tracksToPublish);
+            }
+          }
+        } else {
           await client.renewToken(refreshed.token);
         }
       } catch (err) {
@@ -165,10 +200,10 @@ class AgoraRoomController {
     };
 
     client.on('token-privilege-will-expire', () => {
-      void renewHandler();
+      void renewHandler(false);
     });
     client.on('token-privilege-did-expire', () => {
-      void renewHandler();
+      void renewHandler(true);
     });
   }
 
@@ -252,7 +287,7 @@ class AgoraRoomController {
     role: 'publisher' | 'subscriber';
     localVideoContainer?: HTMLElement | null;
     callbacks?: AgoraSessionCallbacks;
-  }): Promise<{ connected: boolean; audioOnly?: boolean; reason?: string }> {
+  }): Promise<{ connected: boolean; audioOnly?: boolean; micUnavailableReason?: string; reason?: string }> {
     await this.leaveActiveChannel();
     const epoch = this.sessionEpoch;
     this.callbacks = params.callbacks;
@@ -285,6 +320,7 @@ class AgoraRoomController {
     await this.subscribeExistingRemoteUsers(client, params.roomId, params.callbacks);
 
     let audioOnly = false;
+    let micUnavailableReason: string | undefined;
     if (params.role === 'publisher') {
       try {
         const [micTrack, camTrack] = await AgoraRTC.createMicrophoneAndCameraTracks();
@@ -315,16 +351,23 @@ class AgoraRoomController {
           await client.publish([micTrack]);
           audioOnly = true;
         } catch (micErr) {
-          throw new Error(
+          // Keep connected as subscriber so host session stays alive and can retry mic on unmute
+          audioOnly = true;
+          this.activeRole = 'subscriber';
+          try {
+            await client.setClientRole('audience');
+          } catch {
+            // Ignore fallback role error
+          }
+          micUnavailableReason =
             micErr instanceof Error
-              ? `Microphone access failed: ${micErr.message}`
-              : 'Microphone permission denied or unavailable.'
-          );
+              ? `Microphone permission required to broadcast audio (${micErr.message}).`
+              : 'Microphone permission denied or unavailable.';
         }
       }
     }
 
-    return { connected: true, audioOnly };
+    return { connected: true, audioOnly, micUnavailableReason };
   }
 
   public async joinPartyChannel(params: {
@@ -332,7 +375,7 @@ class AgoraRoomController {
     channelName: string;
     canPublish: boolean;
     callbacks?: AgoraSessionCallbacks;
-  }): Promise<{ connected: boolean }> {
+  }): Promise<{ connected: boolean; micUnavailableReason?: string }> {
     await this.leaveActiveChannel();
     const epoch = this.sessionEpoch;
     this.callbacks = params.callbacks;
@@ -365,6 +408,7 @@ class AgoraRoomController {
 
     await this.subscribeExistingRemoteUsers(client, params.roomId, params.callbacks);
 
+    let micUnavailableReason: string | undefined;
     if (params.canPublish) {
       try {
         const micTrack = await AgoraRTC.createMicrophoneAudioTrack();
@@ -376,15 +420,104 @@ class AgoraRoomController {
         this.localAudioTrack = micTrack;
         await client.publish([micTrack]);
       } catch (micErr) {
-        throw new Error(
+        // Stay connected as listener so room audio still plays cleanly even without mic permission
+        this.activeRole = 'subscriber';
+        try {
+          await client.setClientRole('audience');
+        } catch {
+          // Ignore fallback role error
+        }
+        micUnavailableReason =
           micErr instanceof Error
-            ? `Microphone access failed: ${micErr.message}`
-            : 'Microphone permission denied or unavailable.'
-        );
+            ? `Microphone access needed to speak (${micErr.message}).`
+            : 'Microphone permission denied or unavailable.';
       }
     }
 
-    return { connected: true };
+    return { connected: true, micUnavailableReason };
+  }
+
+  public async joinCallChannel(params: {
+    callId: string;
+    channelName: string;
+    callType: 'audio' | 'video';
+    localVideoContainer?: HTMLElement | null;
+    callbacks?: AgoraSessionCallbacks;
+  }): Promise<{ connected: boolean; cameraCount: number; micUnavailableReason?: string }> {
+    await this.leaveActiveChannel();
+    const epoch = this.sessionEpoch;
+    this.callbacks = params.callbacks;
+
+    const tokenData = await this.fetchServerToken({
+      channelName: params.channelName,
+      roomType: 'call',
+      role: 'publisher',
+    });
+    if (epoch !== this.sessionEpoch) {
+      return { connected: false, cameraCount: 0 };
+    }
+
+    const client = AgoraRTC.createClient({ mode: 'rtc', codec: 'vp8' });
+    this.client = client;
+    this.activeRoomId = params.callId;
+    this.activeChannelName = params.channelName;
+    this.activeRoomType = 'call';
+    this.activeRole = 'publisher';
+
+    this.attachCommonClientListeners(client, params.callId, params.channelName, 'call', params.callbacks);
+    await client.join(tokenData.appId, tokenData.channelName, tokenData.token, tokenData.uid);
+    if (epoch !== this.sessionEpoch) {
+      await this.leaveActiveChannel();
+      return { connected: false, cameraCount: 0 };
+    }
+
+    await this.subscribeExistingRemoteUsers(client, params.callId, params.callbacks);
+
+    let cameraCount = 0;
+    let micUnavailableReason: string | undefined;
+
+    if (params.callType === 'video') {
+      try {
+        const [micTrack, camTrack] = await AgoraRTC.createMicrophoneAndCameraTracks();
+        if (epoch !== this.sessionEpoch) {
+          micTrack.stop();
+          micTrack.close();
+          camTrack.stop();
+          camTrack.close();
+          return { connected: false, cameraCount: 0 };
+        }
+        this.localAudioTrack = micTrack;
+        this.localVideoTrack = camTrack;
+        this.cameras = await AgoraRTC.getCameras();
+        cameraCount = this.cameras.length;
+        if (params.localVideoContainer) {
+          camTrack.play(params.localVideoContainer);
+        }
+        await client.publish([micTrack, camTrack]);
+        return { connected: true, cameraCount };
+      } catch {
+        // Fallback to audio-only if camera device is missing/denied
+      }
+    }
+
+    try {
+      const micTrack = await AgoraRTC.createMicrophoneAudioTrack();
+      if (epoch !== this.sessionEpoch) {
+        micTrack.stop();
+        micTrack.close();
+        return { connected: false, cameraCount: 0 };
+      }
+      this.localAudioTrack = micTrack;
+      await client.publish([micTrack]);
+    } catch (micErr) {
+      this.activeRole = 'subscriber';
+      micUnavailableReason =
+        micErr instanceof Error
+          ? `Microphone permission required (${micErr.message}).`
+          : 'Microphone permission denied or unavailable.';
+    }
+
+    return { connected: true, cameraCount, micUnavailableReason };
   }
 
   public setPartyMicRole(canPublish: boolean): Promise<void> {
@@ -395,20 +528,52 @@ class AgoraRoomController {
       const client = this.client;
 
       if (canPublish) {
-        this.activeRole = 'publisher';
+        const alreadyPublished =
+          this.activeRole === 'publisher' &&
+          this.localAudioTrack !== null &&
+          client.localTracks.includes(this.localAudioTrack);
+
+        if (alreadyPublished && this.localAudioTrack) {
+          await this.localAudioTrack.setEnabled(true);
+          return;
+        }
+
         const tokenData = await this.fetchServerToken({
           channelName: targetChannel,
           roomType: this.activeRoomType || 'party',
           role: 'publisher',
         });
         if (this.activeRoomId !== targetRoomId || this.client !== client) return;
-        await client.renewToken(tokenData.token);
-        await client.setClientRole('host');
-        if (!this.localAudioTrack) {
-          this.localAudioTrack = await AgoraRTC.createMicrophoneAudioTrack();
+
+        try {
+          await client.renewToken(tokenData.token);
+          await client.setClientRole('host');
+          if (!this.localAudioTrack) {
+            this.localAudioTrack = await AgoraRTC.createMicrophoneAudioTrack();
+          }
+          await this.localAudioTrack.setEnabled(true);
+          if (!client.localTracks.includes(this.localAudioTrack)) {
+            await client.publish([this.localAudioTrack]);
+          }
+          this.activeRole = 'publisher';
+        } catch (err) {
+          this.activeRole = 'subscriber';
+          if (this.localAudioTrack && !client.localTracks.includes(this.localAudioTrack)) {
+            try {
+              this.localAudioTrack.stop();
+              this.localAudioTrack.close();
+            } catch {
+              // Ignore track cleanup error
+            }
+            this.localAudioTrack = null;
+          }
+          try {
+            await client.setClientRole('audience');
+          } catch {
+            // Ignore rollback error
+          }
+          throw err;
         }
-        await this.localAudioTrack.setEnabled(true);
-        await client.publish([this.localAudioTrack]);
       } else {
         this.activeRole = 'subscriber';
         if (this.localAudioTrack) {
@@ -433,6 +598,10 @@ class AgoraRoomController {
   public async toggleMicrophone(muted: boolean): Promise<void> {
     if (this.localAudioTrack) {
       await this.localAudioTrack.setEnabled(!muted);
+      return;
+    }
+    if (!muted && this.client && this.activeRoomId && this.activeChannelName) {
+      await this.setPartyMicRole(true);
     }
   }
 

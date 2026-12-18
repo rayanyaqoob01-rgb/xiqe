@@ -1,12 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { collection, doc, limit, onSnapshot, query, where } from 'firebase/firestore';
 import {
   CheckCircle2,
   Coins,
   Crown,
-  Gem,
   History,
   Palette,
+  Plus,
   ShieldAlert,
   Sparkles,
   UserCheck,
@@ -34,37 +34,56 @@ import type {
   StoreCosmeticItem,
   VipPlanConfig,
 } from '../types/xeqi';
-import { GiftArtIcon } from './GiftEffects';
+import { GiftThumbnailVisual } from './GiftEffects';
 
-type StoreTab = 'coins' | 'gifts' | 'vip' | 'frames' | 'entry' | 'themes' | 'history';
+type StoreTab = 'gifts' | 'coins' | 'vip' | 'frames' | 'entry' | 'themes' | 'history';
+type GiftFilter = 'popular' | 'luxury' | 'special' | 'event';
 
-export const StoreView: React.FC = () => {
+interface StoreViewProps {
+  initialTab?: StoreTab;
+  onOpenVipMembership?: () => void;
+}
+
+export const StoreView: React.FC<StoreViewProps> = ({ initialTab = 'gifts', onOpenVipMembership }) => {
   const { authReady, firebaseUser, profile, wallet, vip, inventory } = useAuth();
-  const [tab, setTab] = useState<StoreTab>('coins');
+  const [tab, setTab] = useState<StoreTab>(initialTab);
+  const [giftFilter, setGiftFilter] = useState<GiftFilter>('popular');
   const [coinPackages, setCoinPackages] = useState<CoinPackage[]>(DEFAULT_COIN_PACKAGES);
   const [vipPlans, setVipPlans] = useState<VipPlanConfig[]>(DEFAULT_VIP_PLANS);
-  const [cosmetics, setCosmetics] = useState<StoreCosmeticItem[]>(DEFAULT_STORE_COSMETICS);
   const [gifts, setGifts] = useState<GiftItem[]>(DEFAULT_GIFTS);
   const [themes, setThemes] = useState<RoomTheme[]>(DEFAULT_THEMES);
+  const [cosmetics, setCosmetics] = useState<StoreCosmeticItem[]>(DEFAULT_STORE_COSMETICS);
   const [transactions, setTransactions] = useState<CoinTransaction[]>([]);
-  const [selectedPack, setSelectedPack] = useState<CoinPackage>(DEFAULT_COIN_PACKAGES[1]);
+  const [selectedPack, setSelectedPack] = useState<CoinPackage>(DEFAULT_COIN_PACKAGES[3]);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
 
   useEffect(() => {
     if (!authReady || !firebaseUser) return;
 
     const unsubSettings = onSnapshot(doc(db, 'adminSettings', 'global'), (snap) => {
       if (snap.exists()) {
-        const d = snap.data();
-        if (Array.isArray(d.coinPackages) && d.coinPackages.length > 0) setCoinPackages(d.coinPackages);
-        if (Array.isArray(d.vipPlans) && d.vipPlans.length > 0) setVipPlans(d.vipPlans);
-        if (Array.isArray(d.storeItems) && d.storeItems.length > 0) setCosmetics(d.storeItems);
+        const data = snap.data();
+        if (Array.isArray(data.coinPackages) && data.coinPackages.length > 0) {
+          const nextPacks = data.coinPackages as CoinPackage[];
+          setCoinPackages(nextPacks);
+          setSelectedPack((curr) => nextPacks.find((p) => p.id === curr.id) || nextPacks[0]);
+        }
+        if (Array.isArray(data.vipPlans) && data.vipPlans.length > 0) {
+          setVipPlans(data.vipPlans as VipPlanConfig[]);
+        }
+        if (Array.isArray(data.storeItems) && data.storeItems.length > 0) {
+          setCosmetics(data.storeItems as StoreCosmeticItem[]);
+        }
       }
     });
 
     const unsubGifts = onSnapshot(
-      query(collection(db, 'gifts'), where('isActive', '==', true), limit(50)),
+      query(collection(db, 'gifts'), where('isActive', '==', true), limit(60)),
       (snap) => {
         if (!snap.empty) {
           setGifts(
@@ -77,18 +96,16 @@ export const StoreView: React.FC = () => {
     );
 
     const unsubThemes = onSnapshot(
-      query(collection(db, 'themes'), where('isActive', '==', true), limit(30)),
+      query(collection(db, 'themes'), where('isActive', '==', true), limit(40)),
       (snap) => {
-        if (!snap.empty) setThemes(snap.docs.map((d) => d.data() as RoomTheme));
+        if (!snap.empty) {
+          setThemes(snap.docs.map((d) => d.data() as RoomTheme));
+        }
       }
     );
 
     const unsubTx = onSnapshot(
-      query(
-        collection(db, 'coinTransactions'),
-        where('userId', '==', firebaseUser.uid),
-        limit(40)
-      ),
+      query(collection(db, 'coinTransactions'), where('userId', '==', firebaseUser.uid), limit(40)),
       (snap) => {
         const list = snap.docs
           .map((d) => d.data() as CoinTransaction)
@@ -108,6 +125,18 @@ export const StoreView: React.FC = () => {
 
   const ownedKeys = new Set(inventory.map((i) => `${i.itemType}_${i.itemId}`));
 
+  const filteredGifts = useMemo(() => {
+    const byFilter = gifts.filter((g) => {
+      const cat = g.category.toLowerCase();
+      if (giftFilter === 'popular') return cat === 'popular' || cat === 'romance' || cat === 'royal' || cat === 'vehicles' || cat === 'animals';
+      if (giftFilter === 'luxury') return cat === 'luxury' || cat === 'royal' || cat === 'vehicles';
+      if (giftFilter === 'special') return cat === 'animals' || cat === 'universe' || cat === 'premium';
+      if (giftFilter === 'event') return cat === 'culture' || cat === 'premium' || cat === 'romance';
+      return true;
+    });
+    return byFilter.length > 0 ? byFilter : gifts;
+  }, [gifts, giftFilter]);
+
   const handleCheckout = async () => {
     setBusy(true);
     setFeedback(null);
@@ -126,10 +155,7 @@ export const StoreView: React.FC = () => {
           label: `${selectedPack.coins} Coins`,
         }),
       });
-      const data = await parseApiJson<{ checkoutUrl?: string; message?: string }>(
-        res,
-        'Checkout endpoint'
-      );
+      const data = await parseApiJson<{ checkoutUrl?: string; message?: string }>(res, 'Checkout endpoint');
       if (data.checkoutUrl) {
         window.location.assign(data.checkoutUrl);
       }
@@ -193,46 +219,61 @@ export const StoreView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-5 pb-24">
-      {/* Wallet Summary Banner */}
-      <div className="rounded-3xl bg-gradient-to-r from-[#2D105E] via-[#4C147D] to-[#1D2D7A] border border-white/15 p-5 flex flex-wrap items-center justify-between gap-4 shadow-xl">
-        <div className="flex items-center gap-4">
-          <div className="w-12 h-12 rounded-2xl bg-amber-400/20 border border-amber-300/30 flex items-center justify-center text-amber-300">
-            <Coins className="w-6 h-6" />
-          </div>
-          <div>
-            <p className="text-xs text-purple-200/80">Coin Balance</p>
-            <p className="text-2xl font-display font-extrabold font-mono tabular-nums text-white">
-              {(wallet?.coins ?? 0).toLocaleString()}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-6">
-          <div>
-            <p className="text-xs text-purple-200/80">Earned Diamonds</p>
-            <p className="text-lg font-display font-bold font-mono tabular-nums text-pink-300 flex items-center gap-1">
-              <Gem className="w-4 h-4" />
-              {(wallet?.earnedDiamonds ?? 0).toLocaleString()}
-            </p>
-          </div>
-          <div>
-            <p className="text-xs text-purple-200/80">VIP Status</p>
-            <p className="text-sm font-display font-bold text-amber-300 uppercase flex items-center gap-1">
-              <Crown className="w-4 h-4" />
-              {vip?.tier && vip.tier !== 'none' ? vip.tier : 'Standard'}
-            </p>
-          </div>
-        </div>
+    <div className="space-y-4 pb-24">
+      {/* Header matching Reference Screen 5 */}
+      <div className="flex items-center justify-between pt-1">
+        <h1 className="text-xl font-display font-bold text-white">Store</h1>
+        <button
+          type="button"
+          onClick={() => setTab('coins')}
+          className="inline-flex items-center gap-2 pl-2.5 pr-1.5 py-1 rounded-full bg-[#181326] border border-white/10"
+        >
+          <span className="w-5 h-5 rounded-full bg-gradient-to-br from-[#FDE047] to-[#D97706] flex items-center justify-center">
+            <Coins className="w-3 h-3 text-slate-950" />
+          </span>
+          <span className="text-sm font-mono font-bold tabular-nums text-white">
+            {(wallet?.coins ?? 0).toLocaleString()}
+          </span>
+          <span className="w-6 h-6 rounded-full bg-white/10 hover:bg-purple-500/40 flex items-center justify-center text-white">
+            <Plus className="w-3.5 h-3.5" />
+          </span>
+        </button>
       </div>
 
-      {/* Store Sub-Navigation */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+      {/* Primary Segment Pills matching Reference Screen 5: Gifts | Coins | VIP */}
+      <div className="grid grid-cols-3 gap-2.5">
         {(
           [
+            ['gifts', 'Gifts'],
             ['coins', 'Coins'],
             ['vip', 'VIP'],
-            ['gifts', 'Gift Store'],
+          ] as [StoreTab, string][]
+        ).map(([id, label]) => {
+          const active = tab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => {
+                setTab(id);
+                setFeedback(null);
+              }}
+              className={`min-h-[38px] rounded-full text-xs font-semibold transition-all ${
+                active
+                  ? 'bg-gradient-to-r from-[#8B5CF6] to-[#6D28D9] text-white shadow-[0_4px_16px_rgba(124,58,237,0.4)]'
+                  : 'bg-[#181326] text-purple-200/80 border border-white/[0.06] hover:text-white'
+              }`}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Secondary Cosmetics & History Strip */}
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+        {(
+          [
             ['frames', 'Frames'],
             ['entry', 'Entry Effects'],
             ['themes', 'Themes'],
@@ -246,10 +287,10 @@ export const StoreView: React.FC = () => {
               setTab(id);
               setFeedback(null);
             }}
-            className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+            className={`px-3 py-1.5 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
               tab === id
-                ? 'bg-gradient-to-r from-purple-600 to-pink-500 text-white'
-                : 'bg-white/[0.06] text-purple-200/80 hover:text-white'
+                ? 'bg-purple-500/25 border border-purple-400 text-white'
+                : 'bg-[#141021] text-purple-200/70 border border-white/[0.06] hover:text-white'
             }`}
           >
             {label}
@@ -274,6 +315,55 @@ export const StoreView: React.FC = () => {
         </div>
       )}
 
+      {/* Gifts Tab matching Reference Screen 5 */}
+      {tab === 'gifts' && (
+        <div className="space-y-3.5">
+          <div className="grid grid-cols-4 gap-2">
+            {(
+              [
+                ['popular', 'Popular'],
+                ['luxury', 'Luxury'],
+                ['special', 'Special'],
+                ['event', 'Event'],
+              ] as [GiftFilter, string][]
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setGiftFilter(id)}
+                className={`min-h-[34px] rounded-full text-xs font-medium transition-colors ${
+                  giftFilter === id
+                    ? 'bg-gradient-to-r from-[#8B5CF6] to-[#6D28D9] text-white'
+                    : 'bg-[#181326] text-purple-200/75 border border-white/[0.06]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2.5">
+            {filteredGifts.map((g) => (
+              <div
+                key={g.id}
+                className="rounded-2xl bg-[#151121] border border-white/10 p-3 flex flex-col items-center text-center hover:border-purple-400/40 transition-colors"
+              >
+                <div className="w-16 h-16 rounded-xl bg-black/20 flex items-center justify-center mb-2">
+                  <GiftThumbnailVisual gift={g} className="w-12 h-12" />
+                </div>
+                <p className="text-xs font-semibold text-white truncate w-full">{g.name}</p>
+                <p className="mt-1 inline-flex items-center gap-1 text-xs font-mono tabular-nums text-amber-300">
+                  <span className="w-3.5 h-3.5 rounded-full bg-gradient-to-br from-[#FDE047] to-[#D97706] inline-flex items-center justify-center">
+                    <Coins className="w-2 h-2 text-slate-950" />
+                  </span>
+                  {g.price.toLocaleString()}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Coins Recharge */}
       {tab === 'coins' && (
         <div className="space-y-4">
@@ -287,8 +377,8 @@ export const StoreView: React.FC = () => {
                   onClick={() => setSelectedPack(pack)}
                   className={`relative rounded-2xl p-4 border text-left transition-all ${
                     active
-                      ? 'bg-gradient-to-b from-purple-600/35 to-pink-600/25 border-pink-400 shadow-lg'
-                      : 'bg-white/[0.05] border-white/10 hover:bg-white/[0.08]'
+                      ? 'bg-gradient-to-b from-purple-600/35 to-pink-600/20 border-purple-400 shadow-lg'
+                      : 'bg-[#151121] border-white/10 hover:border-white/20'
                   }`}
                 >
                   {pack.discountLabel && (
@@ -302,9 +392,7 @@ export const StoreView: React.FC = () => {
                       {pack.coins.toLocaleString()}
                     </span>
                   </div>
-                  {pack.bonusCoins > 0 && (
-                    <p className="text-[11px] text-emerald-300 mt-1">+{pack.bonusCoins} Bonus</p>
-                  )}
+                  {pack.bonusCoins > 0 && <p className="text-[11px] text-emerald-300 mt-1">+{pack.bonusCoins} Bonus</p>}
                   <p className="mt-3 text-sm font-mono font-semibold text-purple-100">{pack.displayPrice}</p>
                 </button>
               );
@@ -315,7 +403,7 @@ export const StoreView: React.FC = () => {
             type="button"
             disabled={busy}
             onClick={handleCheckout}
-            className="w-full sm:w-auto min-h-[48px] px-8 rounded-full bg-gradient-to-r from-purple-600 via-pink-500 to-blue-500 text-sm font-bold text-white shadow-lg hover:opacity-95 disabled:opacity-60"
+            className="w-full sm:w-auto min-h-[48px] px-8 rounded-full bg-gradient-to-r from-[#8B5CF6] to-[#EC4899] text-sm font-bold text-white shadow-lg hover:opacity-95 disabled:opacity-60"
           >
             {busy ? 'Connecting Payment Provider...' : `Recharge ${selectedPack.coins.toLocaleString()} Coins (${selectedPack.displayPrice})`}
           </button>
@@ -324,60 +412,62 @@ export const StoreView: React.FC = () => {
 
       {/* VIP Plans */}
       {tab === 'vip' && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {vipPlans.map((plan) => {
-            const isCurrent = vip?.tier === plan.tier && vip.status === 'active';
-            return (
-              <div
-                key={plan.id}
-                className="rounded-3xl bg-white/[0.05] border border-white/12 p-5 flex flex-col justify-between space-y-4"
-              >
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1.5 text-sm font-display font-bold text-amber-300">
-                      <Crown className="w-4 h-4" />
-                      {plan.badgeLabel}
-                    </span>
-                    <span className="text-xs font-mono tabular-nums text-purple-200">{plan.durationDays}d</span>
-                  </div>
-                  <h3 className="text-lg font-display font-bold text-white">{plan.name}</h3>
-                  <ul className="space-y-1.5 text-xs text-purple-100/85">
-                    {plan.benefits.map((b) => (
-                      <li key={b} className="flex items-center gap-2">
-                        <Sparkles className="w-3.5 h-3.5 text-pink-300 shrink-0" />
-                        <span>{b}</span>
-                      </li>
-                    ))}
-                  </ul>
+        <div className="space-y-4">
+          {onOpenVipMembership && (
+            <button
+              type="button"
+              onClick={onOpenVipMembership}
+              className="w-full rounded-2xl bg-gradient-to-r from-[#1A1328] via-[#271C36] to-[#302026] border border-amber-400/35 p-4 flex items-center justify-between text-left"
+            >
+              <div className="flex items-center gap-3">
+                <Crown className="w-6 h-6 text-amber-300" />
+                <div>
+                  <p className="text-sm font-display font-bold text-[#FDE68A]">Open VIP Membership Showcase</p>
+                  <p className="text-xs text-purple-200/80">Explore exclusive VIP crest, entrance effects, and capacity perks</p>
                 </div>
-
-                <button
-                  type="button"
-                  disabled={busy || isCurrent}
-                  onClick={() => handleBuyVip(plan)}
-                  className="w-full min-h-[44px] rounded-xl bg-gradient-to-r from-amber-500 via-pink-500 to-purple-600 text-xs font-bold text-white disabled:opacity-50"
+              </div>
+              <span className="text-xs font-bold text-amber-300">View →</span>
+            </button>
+          )}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {vipPlans.map((plan) => {
+              const isCurrent = vip?.tier === plan.tier && vip.status === 'active';
+              return (
+                <div
+                  key={plan.id}
+                  className="rounded-2xl bg-[#151121] border border-white/10 p-5 flex flex-col justify-between space-y-4"
                 >
-                  {isCurrent ? 'Active VIP Tier' : `Activate for ${plan.displayPrice}`}
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      )}
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1.5 text-sm font-display font-bold text-amber-300">
+                        <Crown className="w-4 h-4" />
+                        {plan.badgeLabel}
+                      </span>
+                      <span className="text-xs font-mono tabular-nums text-purple-200">{plan.durationDays}d</span>
+                    </div>
+                    <h3 className="text-lg font-display font-bold text-white">{plan.name}</h3>
+                    <ul className="space-y-1.5 text-xs text-purple-100/85">
+                      {plan.benefits.map((b) => (
+                        <li key={b} className="flex items-center gap-2">
+                          <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                          <span>{b}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
 
-      {/* Gift Store Catalog */}
-      {tab === 'gifts' && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
-          {gifts.map((g) => (
-            <div key={g.id} className="rounded-2xl bg-white/[0.05] border border-white/10 p-3.5 flex flex-col items-center text-center">
-              <div className="w-12 h-12 rounded-xl bg-black/30 flex items-center justify-center mb-2">
-                <GiftArtIcon iconKey={g.iconKey} className="w-7 h-7" />
-              </div>
-              <p className="text-xs font-semibold text-white truncate w-full">{g.name}</p>
-              <p className="text-[11px] text-purple-200/70">{g.category}</p>
-              <p className="mt-1.5 text-xs font-mono tabular-nums text-amber-300">{g.price.toLocaleString()} coins</p>
-            </div>
-          ))}
+                  <button
+                    type="button"
+                    disabled={busy || isCurrent}
+                    onClick={() => handleBuyVip(plan)}
+                    className="w-full min-h-[44px] rounded-full bg-gradient-to-r from-[#FDE68A] via-[#F59E0B] to-[#D97706] text-xs font-bold text-slate-950 disabled:opacity-50"
+                  >
+                    {isCurrent ? 'Active VIP Tier' : `Upgrade Now · ${plan.displayPrice}`}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -393,10 +483,10 @@ export const StoreView: React.FC = () => {
                   ? profile?.activeFrameId === item.id
                   : profile?.activeEntryEffectId === item.id;
               return (
-                <div key={item.id} className="rounded-2xl bg-white/[0.05] border border-white/12 p-4 space-y-3">
+                <div key={item.id} className="rounded-2xl bg-[#151121] border border-white/10 p-4 space-y-3">
                   <div className="flex items-center gap-3">
                     <div className={`w-12 h-12 rounded-full bg-gradient-to-tr ${item.accentGradient} p-0.5`}>
-                      <div className="w-full h-full rounded-full bg-[#160B2E] flex items-center justify-center">
+                      <div className="w-full h-full rounded-full bg-[#151121] flex items-center justify-center">
                         <UserCheck className="w-5 h-5 text-white" />
                       </div>
                     </div>
@@ -412,7 +502,7 @@ export const StoreView: React.FC = () => {
                     type="button"
                     disabled={busy || equipped}
                     onClick={() => handleBuyOrEquipCosmetic(item)}
-                    className="w-full min-h-[42px] rounded-xl bg-gradient-to-r from-purple-600 to-pink-500 text-xs font-semibold text-white disabled:opacity-50"
+                    className="w-full min-h-[42px] rounded-full bg-gradient-to-r from-[#8B5CF6] to-[#6D28D9] text-xs font-semibold text-white disabled:opacity-50"
                   >
                     {equipped ? 'Equipped' : owned ? 'Equip Now' : `Unlock (${item.coinPrice.toLocaleString()} coins)`}
                   </button>
@@ -428,7 +518,7 @@ export const StoreView: React.FC = () => {
           {themes.map((t) => {
             const owned = !t.isPremium || t.coinPrice === 0 || ownedKeys.has(`theme_${t.id}`);
             return (
-              <div key={t.id} className="rounded-2xl overflow-hidden bg-white/[0.05] border border-white/12">
+              <div key={t.id} className="rounded-2xl overflow-hidden bg-[#151121] border border-white/10">
                 <div
                   className="h-28 p-4 flex flex-col justify-between"
                   style={{
@@ -449,7 +539,7 @@ export const StoreView: React.FC = () => {
                     type="button"
                     disabled={busy || owned}
                     onClick={() => handleBuyTheme(t)}
-                    className="px-4 py-2 rounded-xl bg-pink-500 text-xs font-semibold text-white disabled:bg-white/15"
+                    className="px-4 py-2 rounded-full bg-gradient-to-r from-[#8B5CF6] to-[#6D28D9] text-xs font-semibold text-white disabled:bg-white/15"
                   >
                     {owned ? 'Ready in Rooms' : 'Unlock Theme'}
                   </button>
@@ -462,7 +552,7 @@ export const StoreView: React.FC = () => {
 
       {/* Transaction History */}
       {tab === 'history' && (
-        <div className="rounded-2xl bg-white/[0.04] border border-white/10 divide-y divide-white/10">
+        <div className="rounded-2xl bg-[#151121] border border-white/10 divide-y divide-white/[0.06]">
           {transactions.length === 0 ? (
             <div className="p-8 text-center text-xs text-purple-200/70 space-y-2">
               <History className="w-6 h-6 mx-auto text-purple-300/60" />
